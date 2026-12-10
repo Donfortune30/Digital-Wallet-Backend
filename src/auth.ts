@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { pool } from "./db";
 
 export interface AuthRequest extends Request { userId?: string; }
 
@@ -19,7 +20,12 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
     const payload = jwt.verify(token, secret, { issuer: "digital-wallet-api", audience: "digital-wallet-android" }) as jwt.JwtPayload;
     if (typeof payload.sub !== "string") throw new Error("Invalid subject");
     req.userId = payload.sub;
-    next();
+    void pool.query("SELECT account_status FROM users WHERE id=$1", [payload.sub]).then(result => {
+      if (!result.rowCount || result.rows[0].account_status !== "active") {
+        res.status(403).json({ error: "This account is suspended or unavailable." }); return;
+      }
+      next();
+    }).catch(() => res.status(503).json({ error: "Account status could not be checked." }));
   } catch {
     res.status(401).json({ error: "Invalid or expired session." });
   }
