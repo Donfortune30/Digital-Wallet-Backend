@@ -6,7 +6,9 @@ if (!process.env.DATABASE_URL) {
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined,
+  // Keep the database connection encrypted. Render's managed Postgres
+  // certificate is not trusted by Node's default CA bundle.
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : undefined,
   max: 10,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000

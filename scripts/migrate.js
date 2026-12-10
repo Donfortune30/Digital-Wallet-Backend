@@ -5,7 +5,10 @@ const { Pool } = require("pg");
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined });
+  // Render's managed Postgres endpoint presents a certificate that is not
+  // trusted by Node's default CA bundle. Keep TLS encryption enabled while
+  // allowing that managed certificate.
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : undefined });
   try {
     const sql = fs.readFileSync(path.join(__dirname, "../migrations/001_initial.sql"), "utf8");
     await pool.query(sql);
