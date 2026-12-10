@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth, signToken } from "./auth";
 import { initializePaystack, validWebhookSignature, verifyPaystack } from "./paystack";
+import { serializePaymentTransaction } from "./transactions";
 
 const app = express();
 app.disable("x-powered-by");
@@ -77,6 +78,16 @@ app.get("/v1/wallet", requireAuth, async (req: AuthRequest, res) => {
   const result = await pool.query("SELECT currency,balance_kobo FROM wallets WHERE user_id=$1", [req.userId]);
   if (!result.rowCount) { res.status(404).json({ error: "Wallet not found." }); return; }
   res.json({ currency: result.rows[0].currency, balanceKobo: result.rows[0].balance_kobo });
+});
+
+app.get("/v1/transactions", requireAuth, async (req: AuthRequest, res) => {
+  const parsed = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Transaction limit must be between 1 and 100." }); return; }
+  const result = await pool.query(
+    "SELECT reference,amount_kobo,currency,status,created_at FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2",
+    [req.userId, parsed.data.limit]
+  );
+  res.json({ transactions: result.rows.map(serializePaymentTransaction) });
 });
 
 app.post("/v1/payments/paystack/initialize", requireAuth, async (req: AuthRequest, res) => {
