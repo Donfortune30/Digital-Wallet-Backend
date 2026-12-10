@@ -92,6 +92,46 @@ router.get("/customers", async (req, res) => {
   res.json({ customers: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
 });
 
+router.get("/customers/:id", async (req, res) => {
+  const parsedId = z.string().uuid().safeParse(req.params.id);
+  if (!parsedId.success) { res.status(404).json({ error: "Customer not found." }); return; }
+  const customerId = parsedId.data;
+  try {
+    const [customer, wallet, payments, ledger, kyc] = await Promise.all([
+      pool.query(
+        "SELECT id,full_name,email,phone,address,avatar_url,role,account_status,created_at FROM users WHERE id=$1 AND role='customer'",
+        [customerId]
+      ),
+      pool.query(
+        "SELECT currency,balance_kobo,created_at FROM wallets WHERE user_id=$1",
+        [customerId]
+      ),
+      pool.query(
+        "SELECT reference,amount_kobo,currency,status,created_at,verified_at FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10",
+        [customerId]
+      ),
+      pool.query(
+        "SELECT reference,entry_type,amount_kobo,created_at FROM wallet_ledger WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10",
+        [customerId]
+      ),
+      pool.query(
+        "SELECT document_type,document_reference,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10",
+        [customerId]
+      )
+    ]);
+    if (!customer.rowCount) { res.status(404).json({ error: "Customer not found." }); return; }
+    res.json({
+      customer: customer.rows[0],
+      wallet: wallet.rows[0] ?? null,
+      recentPayments: payments.rows,
+      recentLedgerEntries: ledger.rows,
+      kycSubmissions: kyc.rows
+    });
+  } catch {
+    res.status(503).json({ error: "Customer details are temporarily unavailable." });
+  }
+});
+
 router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
   const parsed = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Choose a valid status and provide a reason of at least 5 characters." }); return; }
