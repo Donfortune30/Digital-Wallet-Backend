@@ -15,6 +15,8 @@ import adminVerificationRouter from "./adminVerification";
 import customerRouter from "./customer";
 
 const app = express();
+// Render terminates TLS and forwards requests through one trusted proxy.
+app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(helmet());
 const origins = (process.env.CORS_ORIGINS ?? "").split(",").map(v => v.trim()).filter(Boolean);

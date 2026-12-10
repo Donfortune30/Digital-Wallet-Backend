@@ -38,11 +38,21 @@ router.post("/request", verificationLimit, async (req: AuthRequest, res) => {
       })
     });
     if (!response.ok) {
+      const providerBody = await response.text().catch(() => "");
+      let providerMessage = "Unspecified email provider error";
+      try {
+        const parsed = JSON.parse(providerBody) as { message?: unknown; name?: unknown };
+        providerMessage = [parsed.name, parsed.message].filter(v => typeof v === "string").join(": ").slice(0, 400) || providerMessage;
+      } catch {
+        if (providerBody) providerMessage = providerBody.slice(0, 400);
+      }
+      console.error("Admin verification email provider rejected request:", { status: response.status, message: providerMessage });
       await pool.query("DELETE FROM admin_email_verification_codes WHERE user_id=$1", [req.userId]);
       res.status(502).json({ error: "Verification email could not be sent. Check the email provider configuration." }); return;
     }
     res.status(200).json({ success: true, message: "A verification code was sent to the configured Super Admin email." });
-  } catch {
+  } catch (error) {
+    console.error("Admin verification email request failed:", error instanceof Error ? error.message : "unknown error");
     res.status(503).json({ error: "Verification email could not be sent." });
   }
 });
