@@ -1,13 +1,15 @@
 import { Router } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
+import rateLimit from "express-rate-limit";
 import { pool } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
 
 const router = Router();
 router.use(requireAuth);
+const verificationLimit = rateLimit({ windowMs: 15 * 60_000, limit: 3, standardHeaders: true, legacyHeaders: false });
 
-router.post("/request", async (req: AuthRequest, res) => {
+router.post("/request", verificationLimit, async (req: AuthRequest, res) => {
   const configuredEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.ADMIN_VERIFICATION_FROM;
@@ -45,7 +47,7 @@ router.post("/request", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/confirm", async (req: AuthRequest, res) => {
+router.post("/confirm", verificationLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ code: z.string().regex(/^\d{6}$/) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter the six-digit verification code." }); return; }
   try {
@@ -56,10 +58,15 @@ router.post("/confirm", async (req: AuthRequest, res) => {
     }
     const hash = crypto.createHash("sha256").update(String(req.userId) + ":" + parsed.data.code).digest("hex");
     const result = await pool.query(
-      "UPDATE admin_email_verification_codes SET attempts=attempts+1 WHERE user_id=$1 AND code_hash=$2 AND expires_at>NOW() AND attempts<5 RETURNING user_id",
-      [req.userId, hash]
+      "UPDATE admin_email_verification_codes SET attempts=attempts+1 WHERE user_id=$1 AND expires_at>NOW() AND attempts<5 RETURNING code_hash",
+      [req.userId]
     );
-    if (!result.rowCount) { res.status(400).json({ error: "Verification code is invalid or expired." }); return; }
+    if (!result.rowCount) { res.status(400).json({ error: "Verification code is invalid, expired, or locked." }); return; }
+    const expected = Buffer.from(String(result.rows[0].code_hash));
+    const supplied = Buffer.from(hash);
+    if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      res.status(400).json({ error: "Verification code is invalid or expired." }); return;
+    }
     await pool.query("UPDATE users SET email_verified_at=NOW() WHERE id=$1", [req.userId]);
     await pool.query("DELETE FROM admin_email_verification_codes WHERE user_id=$1", [req.userId]);
     res.json({ success: true, message: "Email ownership verified. You may now initialize Super Admin access." });
