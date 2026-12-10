@@ -1,45 +1,64 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#087b52"><title>Wallet Admin</title><style>
-:root{font-family:Inter,system-ui,Arial,sans-serif;color:#152b25;background:#f3f7f5}*{box-sizing:border-box}body{margin:0}header{background:#087b52;color:white;padding:20px max(20px,calc((100vw - 1120px)/2));display:flex;justify-content:space-between;align-items:center}header strong{font-size:20px}.wrap{max-width:1120px;margin:28px auto;padding:0 18px}.panel,.stat{background:white;border:1px solid #e1ebe5;border-radius:16px;padding:20px;margin-bottom:16px;box-shadow:0 5px 20px #183d2b08}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.stat span{display:block;color:#66776f;font-size:13px}.stat b{font-size:27px;display:block;margin-top:8px}input,button,select,textarea{font:inherit;padding:11px 13px;border:1px solid #ccd9d1;border-radius:9px}input{width:min(100%,420px)}button{background:#087b52;color:white;border:0;cursor:pointer;margin:4px}button.secondary{background:#e7f2ec;color:#075d40}nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}.hidden{display:none}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:12px 8px;border-bottom:1px solid #e8efeb}small,.muted{color:#687970}.error{color:#b42318}.success{color:#067647}.scroll{overflow:auto}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row input{flex:1}h2{margin-top:0}pre{white-space:pre-wrap}@media(max-width:600px){header{padding:16px}.wrap{margin:16px auto}.panel{padding:14px}td,th{padding:9px 5px}}
-
-/* Dashboard refinement */
-:root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172b24;background:#f4f7f5;font-synthesis:none;text-rendering:optimizeLegibility}
-body{min-height:100vh;background:radial-gradient(circle at 90% 0%,#e3f2e9 0,transparent 28%),#f4f7f5}
-header{position:sticky;top:0;z-index:10;min-height:72px;background:#075d40;box-shadow:0 8px 24px #103e2a1a}
-header strong{letter-spacing:.08em;font-size:16px}
-header span{font-size:13px;background:#ffffff1c;border:1px solid #ffffff35;border-radius:999px;padding:8px 13px}
-.wrap{max-width:1240px;margin:30px auto;padding:0 22px}
-.panel,.stat{border:1px solid #e2ebe5;border-radius:18px;background:#fff;box-shadow:0 8px 28px #183d2b0a}
-.panel{padding:24px}
-.grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}
-.stat{padding:20px;position:relative;overflow:hidden}
-.stat:after{content:"";position:absolute;width:76px;height:76px;border-radius:50%;right:-22px;top:-25px;background:#eaf5ee}
-.stat span{font-size:12px;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:#718178}
-.stat b{font-size:30px;color:#075d40;letter-spacing:-.04em}
-nav{display:flex;gap:8px;flex-wrap:wrap;padding:8px;background:#e9f1ec;border:1px solid #dce8e0;border-radius:15px;margin-bottom:22px}
-nav button{background:transparent;color:#53675c;border:0;border-radius:10px;margin:0;padding:10px 14px;font-size:13px;font-weight:650}
-nav button:hover,nav button.active{background:#075d40;color:white;box-shadow:0 3px 10px #075d4024}
-nav button.secondary{margin-left:auto;background:#fff;color:#075d40;border:1px solid #d5e4da}
-button{border-radius:10px;font-weight:650;transition:transform .15s,box-shadow .15s}
-button:hover{transform:translateY(-1px);box-shadow:0 5px 12px #123d2b18}
-button.secondary{background:#eaf4ee;color:#075d40}
-input,select,textarea{background:#fbfdfb;border-color:#d6e2da;border-radius:10px;outline:none}
-input:focus,select:focus,textarea:focus{border-color:#16865d;box-shadow:0 0 0 3px #16865d18}
-h2{font-size:20px;letter-spacing:-.02em;color:#173d2d}
-table{border-collapse:separate;border-spacing:0;font-size:13px}
-th{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#68796f;background:#f5f8f6}
-td,th{padding:14px 12px;border-bottom:1px solid #edf1ee}
-tbody tr:hover{background:#f8fbf9}
-small,.muted{color:#718178}
-.error{padding:9px 12px;border-radius:9px;background:#fff2f0}
-.success{padding:9px 12px;border-radius:9px;background:#edf8f1}
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#071426"><title>Wallet Admin</title><style>
+:root{color-scheme:dark;--bg:#071426;--bg2:#0b1c32;--surface:#10243d;--surface2:#142b48;--surface3:#1a3555;--line:#263f5d;--text:#f4f7fb;--muted:#9aacc2;--orange:#f28c28;--orange2:#ff9f3f;--green:#27c58a;--red:#ff7272;--blue:#73a9ff;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text);background:var(--bg);font-synthesis:none;text-rendering:optimizeLegibility}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--bg)}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 85% -10%,#18375a 0,transparent 36%),linear-gradient(145deg,#071426,#091a2d 55%,#071426);color:var(--text)}
+header{position:sticky;top:0;z-index:20;min-height:76px;padding:16px max(20px,calc((100vw - 1240px)/2));display:flex;justify-content:space-between;align-items:center;gap:16px;background:rgba(7,20,38,.94);border-bottom:1px solid #263c56;backdrop-filter:blur(16px);box-shadow:0 10px 30px #0003}
+header strong{font-size:16px;letter-spacing:.12em;font-weight:800;color:#fff}
+header strong:before{content:"";display:inline-block;width:9px;height:9px;margin:0 11px 1px 0;border-radius:3px;background:var(--orange);box-shadow:0 0 16px #f28c2880}
+header span{font-size:12px;color:#d5dfeb;background:#142a43;border:1px solid #304966;border-radius:999px;padding:9px 14px}
+.wrap{max-width:1280px;margin:30px auto;padding:0 22px}
+.panel,.stat{background:linear-gradient(145deg,rgba(19,42,68,.98),rgba(14,33,55,.98));border:1px solid var(--line);border-radius:18px;box-shadow:0 12px 32px #0002}
+.panel{padding:24px;margin-bottom:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}
+.stat{position:relative;overflow:hidden;padding:21px;min-height:118px}
+.stat:after{content:"";position:absolute;width:92px;height:92px;right:-28px;top:-34px;border-radius:50%;background:#f28c2814;border:1px solid #f28c2824}
+.stat span{display:block;color:var(--muted);font-size:11px;font-weight:750;letter-spacing:.09em;text-transform:uppercase}
+.stat b{display:block;margin-top:12px;color:#fff;font-size:29px;letter-spacing:-.04em}
+input,button,select,textarea{font:inherit;padding:11px 13px;border:1px solid #344d69;border-radius:10px;color:var(--text)}
+input,select,textarea{background:#0a1b2f;width:min(100%,420px);outline:none}
+input::placeholder,textarea::placeholder{color:#7288a2}
+input:focus,select:focus,textarea:focus{border-color:var(--orange);box-shadow:0 0 0 3px #f28c2822}
+button{background:var(--orange);color:#1c2632;border:1px solid var(--orange);cursor:pointer;margin:4px;font-size:13px;font-weight:750;transition:background .15s,transform .15s,box-shadow .15s}
+button:hover{background:var(--orange2);transform:translateY(-1px);box-shadow:0 6px 18px #f28c2830}
+button:disabled{opacity:.4;cursor:not-allowed;transform:none;box-shadow:none}
+button.secondary{background:#1a3552;color:#dce7f3;border-color:#385572}
+button.secondary:hover{background:#234362}
+nav{display:flex;gap:8px;flex-wrap:wrap;padding:9px;background:#0d2036;border:1px solid #263f5d;border-radius:15px;margin-bottom:22px}
+nav button{background:transparent;color:#a9bad0;border:1px solid transparent;border-radius:10px;margin:0;padding:10px 14px;font-size:13px}
+nav button:hover,nav button.active{background:#f28c281a;color:#ffb45f;border-color:#8d5b2b;box-shadow:none;transform:none}
+nav button.secondary{margin-left:auto;background:#142b45;color:#d5e0ec;border-color:#344d69}
+.hidden{display:none}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;color:#e8eef6}
+td,th{text-align:left;padding:14px 12px;border-bottom:1px solid #263d57;vertical-align:middle}
+th{position:sticky;top:0;background:#142b46;color:#9fb2c9;font-size:10px;text-transform:uppercase;letter-spacing:.09em;font-weight:800}
+tbody tr{background:transparent}
+tbody tr:hover{background:#ffffff08}
+small,.muted{color:var(--muted)}
+.error{color:#ff9999;background:#4b2028;border:1px solid #78323e;padding:9px 12px;border-radius:9px}
+.success{color:#8ce5bf;background:#123d35;border:1px solid #236b59;padding:9px 12px;border-radius:9px}
+.scroll{overflow:auto;border:1px solid #263f5d;border-radius:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row input{flex:1;min-width:160px}
+h2{margin:0 0 18px;color:#fff;font-size:20px;letter-spacing:-.025em}
+p{line-height:1.55}
+pre{white-space:pre-wrap;color:#dce6f2}
+a{color:#ffb45f}
+summary{cursor:pointer;color:#ffb45f;font-weight:700;margin:14px 0}
+details{margin-top:18px;padding-top:14px;border-top:1px solid #263f5d}
 .view{animation:fadeIn .18s ease-out}
 @keyframes fadeIn{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:none}}
 #overview{display:block}
-#overview:before{content:"Platform overview";display:block;font-size:24px;font-weight:750;letter-spacing:-.04em;color:#173d2d;margin:4px 0 18px}
-#overview:after{content:"A live snapshot of customer accounts, verification and successful deposits.";display:block;color:#718178;font-size:13px;margin-top:14px}
-.scroll{border:1px solid #edf1ee;border-radius:12px}
-@media(max-width:700px){header{padding:14px 18px;min-height:64px}.wrap{margin:18px auto;padding:0 12px}.panel{padding:16px}nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}nav button{padding:10px 7px;font-size:12px}nav button.secondary{margin-left:0}.stat b{font-size:25px}td,th{padding:10px 8px}#overview:before{font-size:21px}}
+#overview:before{content:"Platform overview";display:block;font-size:25px;font-weight:800;letter-spacing:-.045em;color:#fff;margin:4px 0 7px}
+#overview:after{content:"A live snapshot of customer accounts, verification and successful deposits.";display:block;color:var(--muted);font-size:13px;margin:14px 0 4px}
+#message{margin:0 0 14px}
+#login{max-width:760px;margin:38px auto}
+#login .row{align-items:stretch}
+#login .row input{min-width:190px}
+#customerPager,#transactionPager{padding-top:12px}
+@media(max-width:700px){header{padding:14px 16px;min-height:66px}.wrap{margin:18px auto;padding:0 12px}.panel{padding:16px;border-radius:15px}nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:7px}nav button{padding:10px 7px;font-size:12px}nav button.secondary{margin-left:0}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{padding:15px;min-height:104px}.stat b{font-size:23px}td,th{padding:10px 8px;white-space:nowrap}#overview:before{font-size:22px}#login{margin:18px auto}#login .row{display:grid;grid-template-columns:1fr}#login .row input{width:100%}}
+@media(max-width:380px){.grid{grid-template-columns:1fr}.stat{min-height:90px}}
 </style></head><body><header><strong>WALLET · ADMIN</strong><span id="who">Secure administration</span></header><main class="wrap">
 <section id="login" class="panel"><h2>Administrator sign in</h2><p class="muted">Use your existing Wallet account. Only server-authorized administrator accounts can continue.</p><div class="row"><input id="identifier" placeholder="Administrator email or phone" autocomplete="username"><input id="password" type="password" placeholder="Password" autocomplete="current-password"><button onclick="login()">Sign in</button></div><p id="loginMsg" class="error"></p><details><summary>First-time Super Admin setup</summary><p class="muted">Sign in using the configured Super Admin email address, then enter the one-time bootstrap token supplied by the operator and stored privately in Render. No email delivery or domain verification is required. The token works only before the first Super Admin is created.</p><input id="bootstrapToken" type="password" placeholder="One-time bootstrap token" autocomplete="off"><button onclick="bootstrap()">Initialize Super Admin</button></details></section>
 <section id="app" class="hidden"><nav><button class="active" onclick="show('overview',this)">Overview</button><button onclick="show('customers',this)">Customers</button><button onclick="show('transactions',this)">Transactions</button><button onclick="show('kyc')">KYC</button><button onclick="show('support',this)">Support & FAQs</button><button onclick="show('audit',this)">Audit log</button><button class="secondary" onclick="logout()">Sign out</button></nav><p id="message" class="muted"></p><section id="overview" class="view"><div class="grid" id="stats"></div></section><section id="customers" class="view hidden panel"><h2>Customer management</h2><div class="row"><input id="customerQuery" placeholder="Search name, email or phone"><select id="customerStatus" aria-label="Filter customers by status"><option value="">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></select><button onclick="customerPage=1;customers()">Search</button></div><div class="scroll"><table><thead><tr><th>Customer</th><th>Contact</th><th>Status</th><th>Action</th></tr></thead><tbody id="customerRows"></tbody></table></div><div id="customerPager" class="row"></div></section><section id="transactions" class="view hidden panel"><h2>Payment monitoring</h2><div class="row"><input id="transactionQuery" placeholder="Search customer or reference"><select id="transactionStatus" aria-label="Filter payments by status"><option value="">All statuses</option><option value="success">Successful</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="abandoned">Abandoned</option></select><button onclick="transactionPage=1;transactions()">Search</button></div><div class="scroll"><table><thead><tr><th>Customer</th><th>Amount</th><th>Status</th><th>Reference</th><th>Date</th></tr></thead><tbody id="transactionRows"></tbody></table></div><div id="transactionPager" class="row"></div></section><section id="kyc" class="view hidden panel"><h2>KYC review</h2><div class="scroll"><table><thead><tr><th>Customer</th><th>Document</th><th>Reference</th><th>Status</th><th>Decision</th></tr></thead><tbody id="kycRows"></tbody></table></div></section><section id="support" class="view hidden panel"><h2>Support contacts</h2><div class="row"><input id="supportEmail" placeholder="Support email"><input id="supportPhone" placeholder="Support phone"><input id="supportAddress" placeholder="Business address"><button onclick="saveSupport()">Save contacts</button></div><h2>FAQs</h2><div class="row"><input id="faqQuestion" placeholder="Question"><input id="faqAnswer" placeholder="Answer"><button onclick="addFaq()">Add FAQ</button></div><div id="faqRows"></div></section><section id="audit" class="view hidden panel"><h2>Administrator audit log</h2><div id="auditRows"></div></section></section></main>
