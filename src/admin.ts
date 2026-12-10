@@ -79,11 +79,17 @@ router.get("/overview", async (_req, res) => {
 
 router.get("/customers", async (req, res) => {
   const q = String(req.query.q ?? "").trim().slice(0, 100);
-  const result = await pool.query(
-    "SELECT id,full_name,email,phone,role,account_status,created_at FROM users WHERE role<>'super_admin' AND ($1='' OR full_name ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%' OR phone ILIKE '%'||$1||'%') ORDER BY created_at DESC LIMIT 100",
-    [q]
-  );
-  res.json({ customers: result.rows });
+  const status = ["active", "suspended"].includes(String(req.query.status)) ? String(req.query.status) : "";
+  const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
+  const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit ?? "25"), 10) || 25));
+  const values = [q, status];
+  const where = "role<>'super_admin' AND ($1='' OR full_name ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%' OR phone ILIKE '%'||$1||'%') AND ($2='' OR account_status=$2)";
+  const [count, result] = await Promise.all([
+    pool.query("SELECT COUNT(*)::int AS total FROM users WHERE " + where, values),
+    pool.query("SELECT id,full_name,email,phone,role,account_status,created_at FROM users WHERE " + where + " ORDER BY created_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
+  ]);
+  const total = count.rows[0].total;
+  res.json({ customers: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
 });
 
 router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
@@ -99,10 +105,18 @@ router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
 });
 
 router.get("/transactions", async (req, res) => {
-  const result = await pool.query(
-    "SELECT p.reference,p.amount_kobo,p.currency,p.status,p.created_at,u.full_name,u.email FROM payments p JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC LIMIT 200"
-  );
-  res.json({ transactions: result.rows });
+  const q = String(req.query.q ?? "").trim().slice(0, 100);
+  const status = String(req.query.status ?? "").trim().slice(0, 30);
+  const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
+  const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit ?? "25"), 10) || 25));
+  const values = [q, status];
+  const where = "($1='' OR p.reference ILIKE '%'||$1||'%' OR u.full_name ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2='' OR p.status=$2)";
+  const [count, result] = await Promise.all([
+    pool.query("SELECT COUNT(*)::int AS total FROM payments p JOIN users u ON u.id=p.user_id WHERE " + where, values),
+    pool.query("SELECT p.reference,p.amount_kobo,p.currency,p.status,p.created_at,u.full_name,u.email FROM payments p JOIN users u ON u.id=p.user_id WHERE " + where + " ORDER BY p.created_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
+  ]);
+  const total = count.rows[0].total;
+  res.json({ transactions: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
 });
 
 router.get("/kyc", async (_req, res) => {
