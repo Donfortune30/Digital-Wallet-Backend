@@ -2,7 +2,7 @@ import { Router, Response, NextFunction } from "express";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { pool } from "./db";
+import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
 
 const router = Router();
@@ -38,14 +38,24 @@ router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
     res.status(403).json({ error: "Bootstrap authorization failed." }); return;
   }
   try {
-    const count = await pool.query("SELECT COUNT(*)::int AS count FROM users WHERE role='super_admin'");
-    if (count.rows[0].count > 0) { res.status(409).json({ error: "Super Admin has already been initialized." }); return; }
-    const promoted = await pool.query(
-      "UPDATE users SET role='super_admin' WHERE id=$1 AND lower(email)=$2 AND account_status='active' AND email_verified_at IS NOT NULL RETURNING id,email",
-      [req.userId, configuredEmail]
-    );
-    if (!promoted.rowCount) { res.status(403).json({ error: "Sign in with the configured Super Admin email and verify ownership first." }); return; }
-    await audit(req.userId!, "super_admin_bootstrap", req.userId!, "Initial Super Admin setup");
+    const initialized = await inTransaction(async client => {
+      // Serialize first-time setup so two requests cannot create competing Super Admins.
+      await client.query("SELECT pg_advisory_xact_lock(74190261)");
+      const count = await client.query("SELECT COUNT(*)::int AS count FROM users WHERE role='super_admin'");
+      if (count.rows[0].count > 0) return "already_initialized" as const;
+      const promoted = await client.query(
+        "UPDATE users SET role='super_admin',email_verified_at=COALESCE(email_verified_at,NOW()) WHERE id=$1 AND lower(email)=$2 AND account_status='active' RETURNING id,email",
+        [req.userId, configuredEmail]
+      );
+      if (!promoted.rowCount) return "not_eligible" as const;
+      await client.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,$2,$3,$4,$5)",
+        [req.userId, "super_admin_bootstrap", req.userId, "Initial Super Admin setup using one-time operator token", JSON.stringify({ method: "bootstrap_token" })]
+      );
+      return "initialized" as const;
+    });
+    if (initialized === "already_initialized") { res.status(409).json({ error: "Super Admin has already been initialized." }); return; }
+    if (initialized === "not_eligible") { res.status(403).json({ error: "Sign in with the configured Super Admin email and an active account." }); return; }
     res.status(200).json({ success: true, role: "super_admin" });
   } catch { res.status(500).json({ error: "Super Admin setup could not be completed." }); }
 });
