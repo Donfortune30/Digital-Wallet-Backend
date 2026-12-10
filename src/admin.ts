@@ -1,0 +1,153 @@
+import { Router, Response, NextFunction } from "express";
+import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
+import { z } from "zod";
+import { pool } from "./db";
+import { AuthRequest, requireAuth } from "./auth";
+
+const router = Router();
+const adminOnly = (req: AuthRequest, res: Response, next: NextFunction): void => {
+  void pool.query("SELECT role,account_status FROM users WHERE id=$1", [req.userId])
+    .then(result => {
+      const user = result.rows[0];
+      if (!user || user.account_status !== "active") { res.status(403).json({ error: "Active account required." }); return; }
+      if (!["admin", "super_admin"].includes(user.role)) { res.status(403).json({ error: "Administrator access required." }); return; }
+      next();
+    }).catch(() => res.status(503).json({ error: "Administrator access is temporarily unavailable." }));
+};
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+async function audit(actorId: string, action: string, targetId: string | null, reason: string, metadata: object = {}): Promise<void> {
+  await pool.query(
+    "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,$2,$3,$4,$5)",
+    [actorId, action, targetId, reason, JSON.stringify(metadata)]
+  );
+}
+
+// One-time bootstrap: requires a logged-in account, matching configured email, and an operator-held secret.
+router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
+  const configuredEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
+  const bootstrapSecret = process.env.SUPER_ADMIN_BOOTSTRAP_TOKEN ?? "";
+  const supplied = req.header("x-admin-bootstrap-token") ?? "";
+  if (!configuredEmail || bootstrapSecret.length < 32 || !safeEqual(supplied, bootstrapSecret)) {
+    res.status(403).json({ error: "Bootstrap authorization failed." }); return;
+  }
+  try {
+    const count = await pool.query("SELECT COUNT(*)::int AS count FROM users WHERE role='super_admin'");
+    if (count.rows[0].count > 0) { res.status(409).json({ error: "Super Admin has already been initialized." }); return; }
+    const promoted = await pool.query(
+      "UPDATE users SET role='super_admin' WHERE id=$1 AND lower(email)=$2 AND account_status='active' RETURNING id,email",
+      [req.userId, configuredEmail]
+    );
+    if (!promoted.rowCount) { res.status(403).json({ error: "Sign in with the configured Super Admin email first." }); return; }
+    await audit(req.userId!, "super_admin_bootstrap", req.userId!, "Initial Super Admin setup");
+    res.status(200).json({ success: true, role: "super_admin" });
+  } catch { res.status(500).json({ error: "Super Admin setup could not be completed." }); }
+});
+
+router.use(requireAuth, adminOnly);
+
+router.get("/me", async (req: AuthRequest, res) => {
+  const result = await pool.query("SELECT id,full_name,email,role FROM users WHERE id=$1", [req.userId]);
+  res.json({ admin: result.rows[0] });
+});
+
+router.get("/overview", async (_req, res) => {
+  const [customers, suspended, kyc, payments] = await Promise.all([
+    pool.query("SELECT COUNT(*)::int AS count FROM users WHERE role='customer'"),
+    pool.query("SELECT COUNT(*)::int AS count FROM users WHERE account_status='suspended'"),
+    pool.query("SELECT COUNT(*)::int AS count FROM kyc_submissions WHERE status='pending'"),
+    pool.query("SELECT COUNT(*)::int AS count, COALESCE(SUM(amount_kobo),0)::text AS volume FROM payments WHERE status='success'")
+  ]);
+  res.json({ customers: customers.rows[0].count, suspended: suspended.rows[0].count, pendingKyc: kyc.rows[0].count, successfulPayments: payments.rows[0].count, successfulVolumeKobo: payments.rows[0].volume });
+});
+
+router.get("/customers", async (req, res) => {
+  const q = String(req.query.q ?? "").trim().slice(0, 100);
+  const result = await pool.query(
+    "SELECT id,full_name,email,phone,role,account_status,created_at FROM users WHERE role<>'super_admin' AND ($1='' OR full_name ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%' OR phone ILIKE '%'||$1||'%') ORDER BY created_at DESC LIMIT 100",
+    [q]
+  );
+  res.json({ customers: result.rows });
+});
+
+router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
+  const parsed = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Choose a valid status and provide a reason of at least 5 characters." }); return; }
+  const target = await pool.query("SELECT id,role FROM users WHERE id=$1", [req.params.id]);
+  if (!target.rowCount || target.rows[0].role === "super_admin" || req.params.id === req.userId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
+  await pool.query("UPDATE users SET account_status=$1 WHERE id=$2", [parsed.data.status, req.params.id]);
+  await audit(req.userId!, parsed.data.status === "suspended" ? "customer_suspended" : "customer_reactivated", req.params.id, parsed.data.reason);
+  res.json({ success: true, status: parsed.data.status });
+});
+
+router.get("/transactions", async (req, res) => {
+  const result = await pool.query(
+    "SELECT p.reference,p.amount_kobo,p.currency,p.status,p.created_at,u.full_name,u.email FROM payments p JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC LIMIT 200"
+  );
+  res.json({ transactions: result.rows });
+});
+
+router.get("/kyc", async (_req, res) => {
+  const result = await pool.query(
+    "SELECT k.id,k.user_id,k.document_type,k.document_reference,k.status,k.submitted_at,k.reviewed_at,u.full_name,u.email FROM kyc_submissions k JOIN users u ON u.id=k.user_id ORDER BY k.submitted_at DESC LIMIT 200"
+  );
+  res.json({ submissions: result.rows });
+});
+
+router.patch("/kyc/:id", async (req: AuthRequest, res) => {
+  const parsed = z.object({ status: z.enum(["approved", "rejected"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "A decision and review reason are required." }); return; }
+  const result = await pool.query("UPDATE kyc_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW(),review_note=$3 WHERE id=$4 AND status='pending' RETURNING user_id",
+    [parsed.data.status, req.userId, parsed.data.reason, req.params.id]);
+  if (!result.rowCount) { res.status(404).json({ error: "Pending KYC submission not found." }); return; }
+  await audit(req.userId!, "kyc_" + parsed.data.status, result.rows[0].user_id, parsed.data.reason);
+  res.json({ success: true });
+});
+
+router.get("/support", async (_req, res) => {
+  const [settings, faqs] = await Promise.all([
+    pool.query("SELECT value FROM app_settings WHERE key='support'"),
+    pool.query("SELECT id,question,answer,position FROM faqs ORDER BY position,id")
+  ]);
+  res.json({ support: settings.rows[0]?.value ?? {}, faqs: faqs.rows });
+});
+
+router.put("/support", async (req: AuthRequest, res) => {
+  const parsed = z.object({ email: z.string().email().max(254), phone: z.string().max(40), address: z.string().max(300) }).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Enter valid support contact details." }); return; }
+  await pool.query("INSERT INTO app_settings(key,value,updated_by) VALUES('support',$1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()",
+    [JSON.stringify(parsed.data), req.userId]);
+  await audit(req.userId!, "support_settings_updated", null, "Support contact settings changed");
+  res.json({ success: true });
+});
+
+router.post("/faqs", async (req: AuthRequest, res) => {
+  const parsed = z.object({ question: z.string().trim().min(5).max(300), answer: z.string().trim().min(5).max(3000), position: z.number().int().min(0).max(1000).default(0) }).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Enter a question and answer." }); return; }
+  const result = await pool.query("INSERT INTO faqs(question,answer,position,updated_by) VALUES($1,$2,$3,$4) RETURNING id,question,answer,position",
+    [parsed.data.question, parsed.data.answer, parsed.data.position, req.userId]);
+  await audit(req.userId!, "faq_created", null, "FAQ added");
+  res.status(201).json({ faq: result.rows[0] });
+});
+
+router.delete("/faqs/:id", async (req: AuthRequest, res) => {
+  const result = await pool.query("DELETE FROM faqs WHERE id=$1 RETURNING id", [req.params.id]);
+  if (!result.rowCount) { res.status(404).json({ error: "FAQ not found." }); return; }
+  await audit(req.userId!, "faq_deleted", null, "FAQ removed", { faqId: req.params.id });
+  res.sendStatus(204);
+});
+
+router.get("/audit", async (_req, res) => {
+  const result = await pool.query(
+    "SELECT a.action,a.reason,a.metadata,a.created_at,u.full_name AS administrator,t.email AS target_email FROM admin_audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id LEFT JOIN users t ON t.id=a.target_user_id ORDER BY a.created_at DESC LIMIT 200"
+  );
+  res.json({ entries: result.rows });
+});
+
+export default router;
