@@ -41,10 +41,10 @@ router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
     const count = await pool.query("SELECT COUNT(*)::int AS count FROM users WHERE role='super_admin'");
     if (count.rows[0].count > 0) { res.status(409).json({ error: "Super Admin has already been initialized." }); return; }
     const promoted = await pool.query(
-      "UPDATE users SET role='super_admin' WHERE id=$1 AND lower(email)=$2 AND account_status='active' RETURNING id,email",
+      "UPDATE users SET role='super_admin' WHERE id=$1 AND lower(email)=$2 AND account_status='active' AND email_verified_at IS NOT NULL RETURNING id,email",
       [req.userId, configuredEmail]
     );
-    if (!promoted.rowCount) { res.status(403).json({ error: "Sign in with the configured Super Admin email first." }); return; }
+    if (!promoted.rowCount) { res.status(403).json({ error: "Sign in with the configured Super Admin email and verify ownership first." }); return; }
     await audit(req.userId!, "super_admin_bootstrap", req.userId!, "Initial Super Admin setup");
     res.status(200).json({ success: true, role: "super_admin" });
   } catch { res.status(500).json({ error: "Super Admin setup could not be completed." }); }
