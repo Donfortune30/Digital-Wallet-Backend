@@ -10,6 +10,7 @@ import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth, signToken } from "./auth";
 import { initializePaystack, validWebhookSignature, verifyPaystack } from "./paystack";
 import { serializePaymentTransaction } from "./transactions";
+import adminRouter from "./admin";
 
 const app = express();
 app.disable("x-powered-by");
@@ -40,6 +41,7 @@ app.post("/v1/webhooks/paystack", express.raw({ type: "application/json", limit:
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "digital-wallet-api" }));
+app.use("/v1/admin", adminRouter);
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
