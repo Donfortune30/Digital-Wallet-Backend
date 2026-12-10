@@ -79,10 +79,12 @@ router.get("/customers", async (req, res) => {
 router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
   const parsed = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Choose a valid status and provide a reason of at least 5 characters." }); return; }
-  const target = await pool.query("SELECT id,role FROM users WHERE id=$1", [req.params.id]);
-  if (!target.rowCount || target.rows[0].role === "super_admin" || req.params.id === req.userId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
-  await pool.query("UPDATE users SET account_status=$1 WHERE id=$2", [parsed.data.status, req.params.id]);
-  await audit(req.userId!, parsed.data.status === "suspended" ? "customer_suspended" : "customer_reactivated", req.params.id, parsed.data.reason);
+  const customerId = String(req.params.id ?? "");
+  if (!customerId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
+  const target = await pool.query("SELECT id,role FROM users WHERE id=$1", [customerId]);
+  if (!target.rowCount || target.rows[0].role === "super_admin" || customerId === req.userId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
+  await pool.query("UPDATE users SET account_status=$1 WHERE id=$2", [parsed.data.status, customerId]);
+  await audit(req.userId!, parsed.data.status === "suspended" ? "customer_suspended" : "customer_reactivated", customerId, parsed.data.reason);
   res.json({ success: true, status: parsed.data.status });
 });
 
