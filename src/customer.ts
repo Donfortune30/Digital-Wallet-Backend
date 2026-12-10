@@ -43,7 +43,7 @@ router.post("/me/password", async (req: AuthRequest, res) => {
     res.status(401).json({ error: "Current password is incorrect." }); return;
   }
   await pool.query("UPDATE users SET password_hash=$1 WHERE id=$2", [await bcrypt.hash(parsed.data.newPassword, 12), req.userId]);
-  res.json({ success: true, message: "Password updated. Sign in again on other devices." });
+  res.json({ success: true, message: "Password updated successfully." });
 });
 router.get("/me/kyc", async (req: AuthRequest, res) => {
   const result = await pool.query("SELECT id,document_type,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10", [req.userId]);
