@@ -5,7 +5,7 @@ const FLUTTERWAVE_API = "https://api.flutterwave.com/v3";
 export type FlutterwaveBank = { code: string; name: string };
 
 function normalizeBankName(value: string): string {
-  return value.toLowerCase().replace(/\\b(plc|limited|ltd)\\b/g, "").replace(/[^a-z0-9]/g, "");
+  return value.toLowerCase().replace(/\b(plc|limited|ltd)\b/g, "").replace(/[^a-z0-9]/g, "");
 }
 
 export function mapFlutterwaveBankCode(paystackBankName: string, flutterwaveBanks: FlutterwaveBank[]): string | null {
@@ -27,7 +27,7 @@ export async function listFlutterwaveBanks(): Promise<FlutterwaveBank[]> {
   catch { throw new Error("FLUTTERWAVE_BANK_LIST_FAILED"); }
   if (!response.ok || body.status !== "success" || !Array.isArray(body.data)) throw new Error("FLUTTERWAVE_BANK_LIST_FAILED");
   return body.data.filter((bank): bank is { code: string; name: string } =>
-    typeof bank.code === "string" && /^\\d{2,10}$/.test(bank.code) &&
+    typeof bank.code === "string" && /^\d{2,10}$/.test(bank.code) &&
     typeof bank.name === "string" && bank.name.trim().length > 0
   );
 }
