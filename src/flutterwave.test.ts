@@ -22,5 +22,5 @@ test("rejects mismatched account number and missing account name", () => {
 
 test("classifies Flutterwave provider errors without exposing provider payloads", () => {
   assert.throws(() => parseFlutterwaveResolution(false, { status: "failed" }, "0123456789", 429),
-    (error: unknown) => error instanceof Error && error.message === "ACCOUNT_RESOLUTION_FAILED");
+    (error: unknown) => error instanceof Error && error.message === "FLUTTERWAVE_RESOLUTION_FAILED");
 });
