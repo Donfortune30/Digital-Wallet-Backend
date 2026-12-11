@@ -1,7 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { validWebhookSignature } from "./paystack";
+import { validWebhookSignature, validateVerifiedPayment } from "./paystack";
+
+test("accepts only a matching, valid NGN test-mode verification", () => {
+  const payment = { status: "success", reference: "dw_abc123", amount: 25000, currency: "NGN", domain: "test" };
+  assert.equal(validateVerifiedPayment("dw_abc123", payment), payment);
+});
+
+test("rejects a provider response for a different payment reference", () => {
+  assert.throws(() => validateVerifiedPayment("dw_expected", {
+    status: "success", reference: "dw_other", amount: 25000, currency: "NGN", domain: "test"
+  }), /reference mismatch/);
+});
+
+test("rejects live-domain, non-NGN, unsafe and non-positive payment values", () => {
+  const base = { status: "success", reference: "dw_expected", amount: 25000, currency: "NGN", domain: "test" };
+  assert.throws(() => validateVerifiedPayment("dw_expected", { ...base, domain: "live" }), /test environment/);
+  assert.throws(() => validateVerifiedPayment("dw_expected", { ...base, currency: "USD" }), /invalid payment details/);
+  assert.throws(() => validateVerifiedPayment("dw_expected", { ...base, amount: Number.MAX_SAFE_INTEGER + 1 }), /invalid payment details/);
+  assert.throws(() => validateVerifiedPayment("dw_expected", { ...base, amount: 0 }), /invalid payment details/);
+});
 
 test("accepts valid legacy Paystack signature over raw bytes", () => {
   const body = Buffer.from('{"event":"ping","data":{}}');
