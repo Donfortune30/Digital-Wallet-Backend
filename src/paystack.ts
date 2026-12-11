@@ -3,7 +3,25 @@ import crypto from "node:crypto";
 const API = "https://api.paystack.co";
 
 export interface VerifiedPayment {
-  status: string; reference: string; amount: number; currency: string; domain?: string;
+  status: string;
+  reference: string;
+  amount: number;
+  currency: string;
+  domain?: string;
+}
+
+export function validateVerifiedPayment(requestedReference: string, payment: VerifiedPayment): VerifiedPayment {
+  if (!payment || payment.reference !== requestedReference) {
+    throw new Error("Paystack verification reference mismatch.");
+  }
+  if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0 || payment.currency !== "NGN") {
+    throw new Error("Paystack returned invalid payment details.");
+  }
+  // This application intentionally remains in Paystack test mode.
+  if (payment.domain !== "test") {
+    throw new Error("Paystack payment is not from the test environment.");
+  }
+  return payment;
 }
 
 export async function initializePaystack(email: string, amountKobo: number, reference: string) {
@@ -16,7 +34,9 @@ export async function initializePaystack(email: string, amountKobo: number, refe
     signal: AbortSignal.timeout(15_000)
   });
   const body = await response.json() as { status: boolean; message: string; data?: { authorization_url: string; reference: string } };
-  if (!response.ok || !body.status || !body.data) throw new Error("Paystack could not initialize this payment.");
+  if (!response.ok || !body.status || !body.data || body.data.reference !== reference || typeof body.data.authorization_url !== "string") {
+    throw new Error("Paystack could not safely initialize this payment.");
+  }
   return body.data;
 }
 
@@ -29,7 +49,7 @@ export async function verifyPaystack(reference: string): Promise<VerifiedPayment
   });
   const body = await response.json() as { status: boolean; data?: VerifiedPayment };
   if (!response.ok || !body.status || !body.data) throw new Error("Paystack verification failed.");
-  return body.data;
+  return validateVerifiedPayment(reference, body.data);
 }
 
 export function validWebhookSignature(rawBody: Buffer, signature: string | undefined): boolean {
@@ -48,7 +68,7 @@ export function validWebhookSignature(rawBody: Buffer, signature: string | undef
     });
   }
   const legacyKey = process.env.PAYSTACK_SECRET_KEY;
-  if (!legacyKey) return false;
+  if (!legacyKey || !legacyKey.startsWith("sk_test_")) return false;
   const expected = crypto.createHmac("sha512", legacyKey).update(rawBody).digest("hex");
   return /^[a-f0-9]{128}$/i.test(signature) && crypto.timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"));
 }
