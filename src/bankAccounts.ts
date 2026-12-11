@@ -65,6 +65,30 @@ function failureReason(error: unknown): string {
   return "unexpected_provider_response";
 }
 
+export function parseProviderRetryAfterSeconds(
+  resetHeader: string | null,
+  retryAfterHeader: string | null,
+  nowMs = Date.now()
+): number {
+  const parseNumeric = (value: string | null): number | null => {
+    if (!value || !/^\\d+$/.test(value.trim())) return null;
+    const parsed = Number(value.trim());
+    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    // x-ratelimit-reset may be a Unix timestamp; Retry-After is a duration.
+    return parsed >= 1_000_000_000
+      ? Math.ceil(parsed - nowMs / 1000)
+      : Math.ceil(parsed);
+  };
+  const resetSeconds = parseNumeric(resetHeader);
+  const retrySeconds = parseNumeric(retryAfterHeader) ??
+    (retryAfterHeader && Number.isNaN(Number(retryAfterHeader))
+      ? Math.ceil((Date.parse(retryAfterHeader) - nowMs) / 1000)
+      : null);
+  const candidate = resetSeconds ?? retrySeconds;
+  // If Paystack omits or sends an unreadable reset header, fail closed for 15 minutes.
+  return Math.min(900, Math.max(1, candidate && Number.isFinite(candidate) ? candidate : 900));
+}
+
 export async function resolveNigerianBankAccount(accountNumber: string, bankCode: string): Promise<ResolvedBankAccount> {
   const response = await fetch(PAYSTACK_API + "/bank/resolve?account_number=" + encodeURIComponent(accountNumber) + "&bank_code=" + encodeURIComponent(bankCode), {
     headers: { Authorization: "Bearer " + testSecret(), Accept: "application/json" },
@@ -75,10 +99,8 @@ export async function resolveNigerianBankAccount(accountNumber: string, bankCode
   catch { throw new BankResolutionFailure("provider_invalid_json", response.status); }
   const resetHeader = response.headers.get("x-ratelimit-reset");
   const retryAfterHeader = response.headers.get("retry-after");
-  const resetSeconds = resetHeader && /^\\d+$/.test(resetHeader) ? Number(resetHeader) : null;
-  const retrySeconds = retryAfterHeader && /^\\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) : null;
   const retryAfterSeconds = response.status === 429
-    ? Math.min(900, Math.max(1, resetSeconds ?? retrySeconds ?? 60))
+    ? parseProviderRetryAfterSeconds(resetHeader, retryAfterHeader)
     : undefined;
   return parsePaystackResolution(response.ok, body, accountNumber, response.status, retryAfterSeconds);
 }
