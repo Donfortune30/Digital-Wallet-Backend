@@ -136,7 +136,7 @@ router.get("/customers/:id", async (req, res) => {
         [customerId]
       ),
       pool.query(
-        "SELECT document_type,document_reference,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10",
+        "SELECT document_type,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10",
         [customerId]
       )
     ]);
@@ -220,21 +220,59 @@ router.get("/transactions", async (req, res) => {
   res.json({ transactions: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
 });
 
-router.get("/kyc", async (_req, res) => {
-  const result = await pool.query(
-    "SELECT k.id,k.user_id,k.document_type,k.document_reference,k.status,k.submitted_at,k.reviewed_at,u.full_name,u.email FROM kyc_submissions k JOIN users u ON u.id=k.user_id ORDER BY k.submitted_at DESC LIMIT 200"
-  );
-  res.json({ submissions: result.rows });
+router.get("/kyc", async (req, res) => {
+  const q = String(req.query.q ?? "").trim().slice(0, 100);
+  const requestedStatus = String(req.query.status ?? "").trim();
+  const status = ["pending", "approved", "rejected"].includes(requestedStatus) ? requestedStatus : "";
+  const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
+  const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit ?? "25"), 10) || 25));
+  const values = [q, status];
+  const where = "($1='' OR u.full_name ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2='' OR k.status=$2)";
+  const [count, result] = await Promise.all([
+    pool.query("SELECT COUNT(*)::int AS total FROM kyc_submissions k JOIN users u ON u.id=k.user_id WHERE " + where, values),
+    pool.query("SELECT k.id,k.user_id,k.document_type,k.status,k.submitted_at,k.reviewed_at,u.full_name,u.email FROM kyc_submissions k JOIN users u ON u.id=k.user_id WHERE " + where + " ORDER BY CASE WHEN k.status='pending' THEN 0 ELSE 1 END,k.submitted_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
+  ]);
+  const total = count.rows[0].total;
+  res.json({ submissions: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
+});
+
+router.get("/kyc/:id/history", async (req, res) => {
+  const parsedId = z.string().uuid().safeParse(req.params.id);
+  if (!parsedId.success) { res.status(404).json({ error: "KYC submission not found." }); return; }
+  try {
+    const result = await pool.query(
+      "SELECT a.action,a.reason,a.created_at,u.full_name AS administrator FROM admin_audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id WHERE a.metadata->>'submissionId'=$1 AND a.action IN ('kyc_approved','kyc_rejected') ORDER BY a.created_at DESC LIMIT 50",
+      [parsedId.data]
+    );
+    res.json({ history: result.rows });
+  } catch {
+    res.status(503).json({ error: "KYC review history is temporarily unavailable." });
+  }
 });
 
 router.patch("/kyc/:id", async (req: AuthRequest, res) => {
   const parsed = z.object({ status: z.enum(["approved", "rejected"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "A decision and review reason are required." }); return; }
-  const result = await pool.query("UPDATE kyc_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW(),review_note=$3 WHERE id=$4 AND status='pending' RETURNING user_id",
-    [parsed.data.status, req.userId, parsed.data.reason, req.params.id]);
-  if (!result.rowCount) { res.status(404).json({ error: "Pending KYC submission not found." }); return; }
-  await audit(req.userId!, "kyc_" + parsed.data.status, result.rows[0].user_id, parsed.data.reason);
-  res.json({ success: true });
+  const parsedId = z.string().uuid().safeParse(req.params.id);
+  if (!parsedId.success) { res.status(404).json({ error: "Pending KYC submission not found." }); return; }
+  try {
+    const outcome = await inTransaction(async client => {
+      const updated = await client.query(
+        "UPDATE kyc_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW(),review_note=$3 WHERE id=$4 AND status='pending' RETURNING user_id",
+        [parsed.data.status, req.userId, parsed.data.reason, parsedId.data]
+      );
+      if (!updated.rowCount) return false;
+      await client.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,$2,$3,$4,$5)",
+        [req.userId, "kyc_" + parsed.data.status, updated.rows[0].user_id, parsed.data.reason, JSON.stringify({ submissionId: parsedId.data })]
+      );
+      return true;
+    });
+    if (!outcome) { res.status(404).json({ error: "Pending KYC submission not found." }); return; }
+    res.json({ success: true });
+  } catch {
+    res.status(503).json({ error: "KYC decision could not be saved. Please try again." });
+  }
 });
 
 router.get("/support", async (_req, res) => {
