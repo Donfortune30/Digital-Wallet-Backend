@@ -6,7 +6,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
-import { pool, inTransaction } from "./db";
+import { pool } from "./db";
 import { AuthRequest, requireAuth, signToken } from "./auth";
 import { initializePaystack, validWebhookSignature, verifyPaystack } from "./paystack";
 import { serializePaymentTransaction } from "./transactions";
