@@ -132,6 +132,46 @@ router.get("/customers/:id", async (req, res) => {
   }
 });
 
+router.patch("/customers/:id/contact", async (req: AuthRequest, res) => {
+  const parsed = z.object({
+    full_name: z.string().trim().min(2).max(120),
+    phone: z.string().trim().max(30).regex(/^[+0-9(). -]*$/),
+    address: z.string().trim().max(300)
+  }).strict().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Enter a valid customer name, phone number and address." }); return;
+  }
+  const customerId = z.string().uuid().safeParse(req.params.id);
+  if (!customerId.success) { res.status(404).json({ error: "Customer not found." }); return; }
+  try {
+    const outcome = await inTransaction(async client => {
+      const actor = await client.query(
+        "SELECT role FROM users WHERE id=$1 AND account_status='active' FOR SHARE",
+        [req.userId]
+      );
+      if (actor.rows[0]?.role !== "super_admin") return { kind: "forbidden" as const };
+      const updated = await client.query(
+        "UPDATE users SET full_name=$1,phone=$2,address=$3 WHERE id=$4 AND role='customer' RETURNING id,full_name,email,phone,address",
+        [parsed.data.full_name, parsed.data.phone, parsed.data.address, customerId.data]
+      );
+      if (!updated.rowCount) return { kind: "not_found" as const };
+      await client.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,$2,$3,$4,$5)",
+        [req.userId, "customer_contact_updated", customerId.data, "Customer contact details updated",
+          JSON.stringify({ fields: ["full_name", "phone", "address"] })]
+      );
+      return { kind: "updated" as const, customer: updated.rows[0] };
+    });
+    if (outcome.kind === "forbidden") {
+      res.status(403).json({ error: "Super Admin access is required to edit customer contact details." }); return;
+    }
+    if (outcome.kind === "not_found") { res.status(404).json({ error: "Customer not found." }); return; }
+    res.json({ success: true, customer: outcome.customer });
+  } catch {
+    res.status(503).json({ error: "Customer contact details could not be updated. Please try again." });
+  }
+});
+
 router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
   const parsed = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Choose a valid status and provide a reason of at least 5 characters." }); return; }
