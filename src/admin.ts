@@ -78,6 +78,7 @@ router.get("/overview", async (_req, res) => {
 });
 
 export function parseAnalyticsDays(value: unknown): number | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
   const parsed = z.coerce.number().int().refine(days => [7, 30, 90].includes(days)).safeParse(value);
   return parsed.success ? parsed.data : null;
 }
