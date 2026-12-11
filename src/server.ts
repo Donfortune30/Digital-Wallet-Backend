@@ -13,6 +13,7 @@ import { serializePaymentTransaction } from "./transactions";
 import adminRouter from "./admin";
 import adminVerificationRouter from "./adminVerification";
 import customerRouter from "./customer";
+import bankAccountsRouter from "./bankAccounts";
 
 const app = express();
 // Render terminates TLS and forwards requests through one trusted proxy.
@@ -144,6 +145,7 @@ async function creditVerifiedPayment(payment: { reference: string; amount: numbe
   });
 }
 
+app.use("/v1", bankAccountsRouter);
 app.use("/v1", customerRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "Route not found." }));

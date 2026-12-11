@@ -9,6 +9,7 @@ Private API for the Digital Wallet Android client. This repository contains serv
 - Paystack **test-mode** deposit initialization and server-side verification
 - Signed webhook validation and idempotent wallet crediting
 - PostgreSQL schema/migration
+- Authenticated Nigerian bank list and Paystack test-mode account-name resolution (lookup only; no transfers or beneficiary persistence)
 
 This is an integration foundation, not a production-ready financial service. Withdrawals, bank account enquiry, transfers, airtime, data, bills, KYC, admin operations, reconciliation and customer support are not implemented yet. No live funds should be accepted.
 
@@ -32,6 +33,8 @@ This is an integration foundation, not a production-ready financial service. Wit
 - `POST /v1/auth/register` — `{ fullName, email, phone, password }`
 - `POST /v1/auth/login` — `{ identifier, password }`
 - `GET /v1/wallet` — Bearer token
+- `GET /v1/banks` — Bearer token; active Nigerian banks and bank codes from Paystack test mode
+- `POST /v1/bank-accounts/resolve` — Bearer token, `{ accountNumber, bankCode }`; requires a 10-digit NUBAN and returns the provider-resolved account name without storing the account
 - `POST /v1/payments/paystack/initialize` — Bearer token, `{ amountKobo }`
 - `POST /v1/payments/paystack/verify` — Bearer token, `{ reference }`
 - `POST /v1/webhooks/paystack` — Paystack only, signature required
@@ -40,3 +43,13 @@ Amounts are integer kobo. Minimum funding amount is ₦100. API returns a checko
 
 ## Deployment
 Render deployment and a managed PostgreSQL database are separate steps. Set `DATABASE_URL`, `JWT_SECRET`, `PAYSTACK_SECRET_KEY`, and `PAYSTACK_WEBHOOK_SECRET` as secret environment variables on the backend service. Set `CORS_ORIGINS` only if a browser client is used. Do not provision paid infrastructure without explicit approval.
+
+
+## Bank account name lookup (test mode only)
+- The backend requires `PAYSTACK_SECRET_KEY` to begin with `sk_test_`; live keys are refused.
+- `GET /v1/banks` returns active Nigerian bank names and provider bank codes. The list is cached privately for up to one hour by clients.
+- `POST /v1/bank-accounts/resolve` accepts only a 10-digit account number and numeric bank code. It calls Paystack's `GET /bank/resolve` endpoint server-side and returns only the resolved account name and verification timestamp.
+- Account resolution is rate-limited to 8 requests per minute per client. Invalid provider responses and provider outages fail closed.
+- Account numbers are not logged, stored, or returned in the response. No beneficiary is created or saved.
+- This is an account-name lookup only. It does not create a transfer recipient, initiate a transfer, debit a wallet, or authorize a withdrawal. A future payout flow must perform a fresh server-side resolution immediately before any payout and require customer confirmation of the returned name.
+- Paystack test credentials may not resolve real customer accounts; the Android app must clearly show that this is test-environment functionality.
