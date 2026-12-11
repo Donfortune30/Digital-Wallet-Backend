@@ -36,7 +36,7 @@ export function parseMonnifyBanks(
   return body.responseBody.flatMap(bank => {
     const code = typeof bank.code === "number" ? String(bank.code) : bank.code;
     const name = bank.name?.trim();
-    return typeof code === "string" && /^\\d{2,10}$/.test(code) && name
+    return typeof code === "string" && /^\d{2,10}$/.test(code) && name
       ? [{ code, name }]
       : [];
   });
@@ -51,7 +51,7 @@ export function parseMonnifyResolution(
   if (body.requestSuccessful !== true || body.responseCode !== "0" || !data) {
     throw new Error("MONNIFY_RESOLUTION_FAILED");
   }
-  const returnedNumber = data.accountNumber?.replace(/\\D/g, "");
+  const returnedNumber = data.accountNumber?.replace(/\D/g, "");
   const accountName = data.accountName?.trim();
   if (returnedNumber !== expectedAccountNumber || data.bankCode !== expectedBankCode ||
       !accountName || accountName.length > 120) {
