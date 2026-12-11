@@ -145,8 +145,8 @@ async function creditVerifiedPayment(payment: { reference: string; amount: numbe
   });
 }
 
-app.use("/v1", customerRouter);
 app.use("/v1", bankAccountsRouter);
+app.use("/v1", customerRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
