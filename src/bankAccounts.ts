@@ -71,7 +71,7 @@ export function parseProviderRetryAfterSeconds(
   nowMs = Date.now()
 ): number {
   const parseNumeric = (value: string | null): number | null => {
-    if (!value || !/^\\d+$/.test(value.trim())) return null;
+    if (!value || !/^\d+$/.test(value.trim())) return null;
     const parsed = Number(value.trim());
     if (!Number.isFinite(parsed) || parsed <= 0) return null;
     // x-ratelimit-reset may be a Unix timestamp; Retry-After is a duration.
