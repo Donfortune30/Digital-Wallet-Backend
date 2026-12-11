@@ -1,8 +1,10 @@
 import { Router } from "express";
+import express from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { pool } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
+import { detectProfilePhotoMime } from "./profilePhoto";
 
 const router = Router();
 router.get("/support", async (_req, res) => {
@@ -14,14 +16,50 @@ router.get("/support", async (_req, res) => {
 });
 router.use(requireAuth);
 router.get("/me/profile", async (req: AuthRequest, res) => {
-  const result = await pool.query("SELECT full_name,email,phone,address,avatar_url,role,account_status,created_at FROM users WHERE id=$1", [req.userId]);
+  const result = await pool.query("SELECT full_name,email,phone,address,avatar_url,avatar_updated_at,(avatar_data IS NOT NULL) AS has_profile_photo,role,account_status,created_at FROM users WHERE id=$1", [req.userId]);
   if (!result.rowCount) { res.status(404).json({ error: "Profile not found." }); return; }
   res.json({ profile: result.rows[0] });
 });
+
+router.put("/me/profile/photo", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }), async (req: AuthRequest, res) => {
+  if (!Buffer.isBuffer(req.body)) {
+    res.status(415).json({ error: "Upload a JPEG, PNG or WebP profile photo." }); return;
+  }
+  const mimeType = detectProfilePhotoMime(req.body);
+  if (!mimeType) {
+    res.status(400).json({ error: "The image is invalid or exceeds the 2 MB upload limit." }); return;
+  }
+  const result = await pool.query(
+    "UPDATE users SET avatar_data=$1,avatar_mime_type=$2,avatar_url=NULL,avatar_updated_at=NOW() WHERE id=$3 RETURNING avatar_updated_at",
+    [req.body, mimeType, req.userId]
+  );
+  if (!result.rowCount) { res.status(404).json({ error: "Profile not found." }); return; }
+  res.setHeader("Cache-Control", "private, no-store");
+  res.status(200).json({ success: true, updatedAt: result.rows[0].avatar_updated_at });
+});
+
+router.get("/me/profile/photo", async (req: AuthRequest, res) => {
+  const result = await pool.query("SELECT avatar_data,avatar_mime_type FROM users WHERE id=$1", [req.userId]);
+  if (!result.rowCount) { res.status(404).json({ error: "Profile not found." }); return; }
+  if (!result.rows[0].avatar_data) { res.sendStatus(404); return; }
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.type(result.rows[0].avatar_mime_type).send(result.rows[0].avatar_data);
+});
+
+router.delete("/me/profile/photo", async (req: AuthRequest, res) => {
+  const result = await pool.query(
+    "UPDATE users SET avatar_data=NULL,avatar_mime_type=NULL,avatar_updated_at=NULL,avatar_url=NULL WHERE id=$1 RETURNING id",
+    [req.userId]
+  );
+  if (!result.rowCount) { res.status(404).json({ error: "Profile not found." }); return; }
+  res.json({ success: true });
+});
+
 router.patch("/me/profile", async (req: AuthRequest, res) => {
   const parsed = z.object({
     fullName: z.string().trim().min(2).max(100),
-    phone: z.string().regex(/^0[789][01]\d{8}$/),
+    phone: z.string().regex(/^0[789][01]\\d{8}$/),
     address: z.string().trim().max(300).default(""),
     avatarUrl: z.string().url().max(1000).refine(value => value.startsWith("https://"), "Profile photo must use HTTPS.").nullable().optional()
   }).safeParse(req.body);
