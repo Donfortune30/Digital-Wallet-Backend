@@ -42,11 +42,11 @@ export async function listNigerianBanks(): Promise<BankOption[]> {
 }
 
 export class BankResolutionFailure extends Error {
-  constructor(readonly reason: string, readonly httpStatus?: number) { super("ACCOUNT_RESOLUTION_FAILED"); }
+  constructor(readonly reason: string, readonly httpStatus?: number, readonly retryAfterSeconds?: number) { super("ACCOUNT_RESOLUTION_FAILED"); }
 }
 
-export function parsePaystackResolution(httpOk: boolean, body: PaystackEnvelope<{ account_number?: string; account_name?: string }>, expectedAccountNumber: string, httpStatus?: number): ResolvedBankAccount {
-  if (!httpOk) throw new BankResolutionFailure("provider_http_error", httpStatus);
+export function parsePaystackResolution(httpOk: boolean, body: PaystackEnvelope<{ account_number?: string; account_name?: string }>, expectedAccountNumber: string, httpStatus?: number, retryAfterSeconds?: number): ResolvedBankAccount {
+  if (!httpOk) throw new BankResolutionFailure(httpStatus === 429 ? "provider_rate_limited" : "provider_http_error", httpStatus, retryAfterSeconds);
   if (body.status !== true) throw new BankResolutionFailure("provider_rejected_request");
   const returnedNumber = body.data?.account_number?.replace(/\D/g, "");
   if (!returnedNumber) throw new BankResolutionFailure("provider_account_number_missing");
@@ -73,11 +73,25 @@ export async function resolveNigerianBankAccount(accountNumber: string, bankCode
   let body: PaystackEnvelope<{ account_number?: string; account_name?: string }>;
   try { body = await response.json() as PaystackEnvelope<{ account_number?: string; account_name?: string }>; }
   catch { throw new BankResolutionFailure("provider_invalid_json", response.status); }
-  return parsePaystackResolution(response.ok, body, accountNumber, response.status);
+  const resetHeader = response.headers.get("x-ratelimit-reset");
+  const retryAfterHeader = response.headers.get("retry-after");
+  const resetSeconds = resetHeader && /^\\d+$/.test(resetHeader) ? Number(resetHeader) : null;
+  const retrySeconds = retryAfterHeader && /^\\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) : null;
+  const retryAfterSeconds = response.status === 429
+    ? Math.min(900, Math.max(1, resetSeconds ?? retrySeconds ?? 60))
+    : undefined;
+  return parsePaystackResolution(response.ok, body, accountNumber, response.status, retryAfterSeconds);
 }
 
 const bankListLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false });
 const resolutionLimit = rateLimit({ windowMs: 60_000, limit: 8, standardHeaders: true, legacyHeaders: false });
+
+// Paystack's test-mode quota is shared by the integration. Respect its reset window
+// locally so one running instance does not continue sending requests after a 429.
+let providerCooldownUntil = 0;
+function currentProviderCooldownSeconds(): number {
+  return Math.max(0, Math.ceil((providerCooldownUntil - Date.now()) / 1000));
+}
 
 router.get("/banks", requireAuth, bankListLimit, async (_req, res) => {
   try {
@@ -96,6 +110,12 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
   if (!parsed.success) {
     res.status(400).json({ error: "Choose a bank and enter a valid 10-digit account number." }); return;
   }
+  const cooldownSeconds = currentProviderCooldownSeconds();
+  if (cooldownSeconds > 0) {
+    res.setHeader("Retry-After", String(cooldownSeconds));
+    res.status(429).json({ error: "Account verification is temporarily busy. Please wait before trying again.", retryAfterSeconds: cooldownSeconds });
+    return;
+  }
   try {
     const result = await resolveNigerianBankAccount(parsed.data.accountNumber, parsed.data.bankCode);
     res.setHeader("Cache-Control", "no-store");
@@ -106,9 +126,22 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
     }
     // Log only the HTTP status and a fixed reason category. Never log provider bodies,
     // account numbers, bank details, authorization headers, or credentials.
+    const providerFailure = error instanceof BankResolutionFailure ? error : null;
+    if (providerFailure?.httpStatus === 429) {
+      const retryAfterSeconds = providerFailure.retryAfterSeconds ?? 60;
+      providerCooldownUntil = Math.max(providerCooldownUntil, Date.now() + retryAfterSeconds * 1000);
+      console.warn("Paystack bank account resolution rate limited", {
+        reason: "provider_rate_limited",
+        providerHttpStatus: 429,
+        retryAfterSeconds
+      });
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+      res.status(429).json({ error: "Paystack is temporarily limiting account checks. Please wait before trying again.", retryAfterSeconds });
+      return;
+    }
     console.warn("Paystack bank account resolution failed", {
       reason: failureReason(error),
-      providerHttpStatus: error instanceof BankResolutionFailure ? error.httpStatus ?? null : null
+      providerHttpStatus: providerFailure?.httpStatus ?? null
     });
     res.status(502).json({ error: "We could not verify these bank details. The bank provider could not confirm the account. Please try again later or check the details." });
   }

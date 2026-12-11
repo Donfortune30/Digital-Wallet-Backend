@@ -46,3 +46,13 @@ test("rejects missing or mismatched returned account numbers", () => {
 test("rejects provider responses without a confirmed account name", () => {
   assert.throws(() => parsePaystackResolution(true, { status: true, data: { account_number: "0123456789" } }, "0123456789"), (error: unknown) => error instanceof BankResolutionFailure && error.reason === "provider_account_name_missing");
 });
+
+test("classifies Paystack 429 responses and preserves a bounded retry delay", () => {
+  assert.throws(
+    () => parsePaystackResolution(false, { status: false }, "0123456789", 429, 45),
+    (error: unknown) => error instanceof BankResolutionFailure &&
+      error.reason === "provider_rate_limited" &&
+      error.httpStatus === 429 &&
+      error.retryAfterSeconds === 45
+  );
+});
