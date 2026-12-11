@@ -77,6 +77,26 @@ router.get("/overview", async (_req, res) => {
   res.json({ customers: customers.rows[0].count, suspended: suspended.rows[0].count, pendingKyc: kyc.rows[0].count, successfulPayments: payments.rows[0].count, successfulVolumeKobo: payments.rows[0].volume });
 });
 
+export function parseAnalyticsDays(value: unknown): number | null {
+  const parsed = z.coerce.number().int().refine(days => [7, 30, 90].includes(days)).safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+router.get("/analytics", async (req, res) => {
+  const days = parseAnalyticsDays(req.query.days ?? "30");
+  if (days === null) { res.status(400).json({ error: "Choose an analytics range of 7, 30 or 90 days." }); return; }
+  try {
+    const [daily, summary, statuses] = await Promise.all([
+      pool.query("WITH date_series AS (SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, interval '1 day')::date AS day), customer_daily AS (SELECT created_at::date AS day, COUNT(*)::int AS customers FROM users WHERE role='customer' AND created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY created_at::date), payment_daily AS (SELECT created_at::date AS day, COUNT(*)::int AS payments, COUNT(*) FILTER (WHERE status='success')::int AS successful_payments, COALESCE(SUM(amount_kobo) FILTER (WHERE status='success'),0)::text AS successful_volume_kobo FROM payments WHERE created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY created_at::date) SELECT to_char(d.day,'YYYY-MM-DD') AS date, COALESCE(c.customers,0)::int AS new_customers, COALESCE(p.payments,0)::int AS payments, COALESCE(p.successful_payments,0)::int AS successful_payments, COALESCE(p.successful_volume_kobo,'0') AS successful_volume_kobo FROM date_series d LEFT JOIN customer_daily c ON c.day=d.day LEFT JOIN payment_daily p ON p.day=d.day ORDER BY d.day ASC", [days]),
+      pool.query("SELECT (SELECT COUNT(*)::int FROM users WHERE role='customer' AND created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day') AS new_customers, COUNT(*)::int AS payments, COUNT(*) FILTER (WHERE status='success')::int AS successful_payments, COALESCE(SUM(amount_kobo) FILTER (WHERE status='success'),0)::text AS successful_volume_kobo FROM payments WHERE created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day'", [days]),
+      pool.query("SELECT status, COUNT(*)::int AS count FROM payments WHERE created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY status ORDER BY count DESC, status ASC", [days])
+    ]);
+    res.json({ days, summary: summary.rows[0], daily: daily.rows, paymentStatuses: statuses.rows });
+  } catch {
+    res.status(503).json({ error: "Analytics are temporarily unavailable. Please try again." });
+  }
+});
+
 router.get("/customers", async (req, res) => {
   const q = String(req.query.q ?? "").trim().slice(0, 100);
   const status = ["active", "suspended"].includes(String(req.query.status)) ? String(req.query.status) : "";
