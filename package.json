@@ -9,7 +9,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "test": "node --import tsx --test src/*.test.ts",
-    "db:migrate": "node scripts/migrate.js"
+    "db:migrate": "node scripts/migrate.js",
+    "test:db-migration": "node scripts/test-ledger-migration.js"
   },
   "engines": {
     "node": ">=20"

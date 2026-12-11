@@ -1,0 +1,76 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { Pool } = require("pg");
+
+async function main() {
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required for disposable migration tests");
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    for (const file of ["001_initial.sql", "002_admin_portal.sql", "003_admin_email_verification.sql"]) {
+      await pool.query(fs.readFileSync(path.join(__dirname, "../migrations", file), "utf8"));
+    }
+
+    const existing = await pool.query(
+      "INSERT INTO users(full_name,email,phone,password_hash) VALUES($1,$2,$3,$4) RETURNING id",
+      ["Migration Test", "existing@example.invalid", "08000000001", "not-a-real-password-hash"]
+    );
+    const existingUserId = existing.rows[0].id;
+    await pool.query("INSERT INTO wallets(user_id,balance_kobo) VALUES($1,$2)", [existingUserId, 987654]);
+
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/004_double_entry_ledger.sql"), "utf8"));
+
+    const preserved = await pool.query("SELECT balance_kobo FROM wallets WHERE user_id=$1", [existingUserId]);
+    assert.equal(Number(preserved.rows[0].balance_kobo), 987654, "migration must preserve existing wallet balance");
+
+    const accounts = await pool.query(
+      "SELECT id,account_code FROM ledger_accounts WHERE user_id=$1 OR account_code='paystack_clearing_ngn'",
+      [existingUserId]
+    );
+    const walletAccount = accounts.rows.find(row => row.account_code === "customer_wallet:" + existingUserId);
+    const clearingAccount = accounts.rows.find(row => row.account_code === "paystack_clearing_ngn");
+    assert.ok(walletAccount, "existing customer wallet must be backfilled");
+    assert.ok(clearingAccount, "provider clearing account must exist");
+
+    await pool.query("BEGIN");
+    const batch = await pool.query(
+      "INSERT INTO ledger_batches(reference,source_type,source_reference,amount_kobo,currency) VALUES('migration-test-balanced','test','migration-test-balanced',500,'NGN') RETURNING id"
+    );
+    await pool.query(
+      "INSERT INTO ledger_entries(batch_id,account_id,direction,amount_kobo,currency) VALUES($1,$2,'debit',500,'NGN'),($1,$3,'credit',500,'NGN')",
+      [batch.rows[0].id, clearingAccount.id, walletAccount.id]
+    );
+    await pool.query("COMMIT");
+
+    await assert.rejects(async () => {
+      await pool.query("BEGIN");
+      const invalid = await pool.query(
+        "INSERT INTO ledger_batches(reference,source_type,source_reference,amount_kobo,currency) VALUES('migration-test-unbalanced','test','migration-test-unbalanced',500,'NGN') RETURNING id"
+      );
+      await pool.query(
+        "INSERT INTO ledger_entries(batch_id,account_id,direction,amount_kobo,currency) VALUES($1,$2,'debit',500,'NGN')",
+        [invalid.rows[0].id, clearingAccount.id]
+      );
+      await pool.query("COMMIT");
+    }, /balanced|Ledger batch/i);
+    await pool.query("ROLLBACK").catch(() => undefined);
+
+    await assert.rejects(
+      pool.query("UPDATE ledger_entries SET amount_kobo=600 WHERE batch_id=(SELECT id FROM ledger_batches WHERE reference='migration-test-balanced')"),
+      /immutable/i
+    );
+    await assert.rejects(
+      pool.query("DELETE FROM ledger_batches WHERE reference='migration-test-balanced'"),
+      /immutable/i
+    );
+
+    console.log("Ledger migration integration checks passed: balance preserved, account backfill, balanced posting, unbalanced rejection, immutable journal.");
+  } finally {
+    await pool.end();
+  }
+}
+
+main().catch(error => {
+  console.error(error.message);
+  process.exit(1);
+});

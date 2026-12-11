@@ -8,7 +8,7 @@ Private API for the Digital Wallet Android client. This repository contains serv
 - Authenticated NGN wallet balance endpoint
 - Paystack **test-mode** deposit initialization and server-side verification
 - Signed webhook validation and idempotent wallet crediting
-- PostgreSQL schema/migration
+- PostgreSQL schema/migrations, including an immutable double-entry journal for verified wallet deposits
 - Authenticated Nigerian bank list and Paystack test-mode account-name resolution (lookup only; no transfers or beneficiary persistence)
 
 This is an integration foundation, not a production-ready financial service. Withdrawals, bank account enquiry, transfers, airtime, data, bills, KYC, admin operations, reconciliation and customer support are not implemented yet. No live funds should be accepted.
@@ -26,7 +26,7 @@ This is an integration foundation, not a production-ready financial service. Wit
 - Configure the Paystack test webhook URL as `https://YOUR_API_HOST/v1/webhooks/paystack`.
 - The server verifies the webhook signature on the original raw body and independently calls Paystack's verify endpoint before crediting.
 - The expected amount and currency must match the server-side pending payment record. Duplicate webhook/verify deliveries cannot credit twice.
-- The current code deliberately refuses live `sk_live_` keys.
+- The current code deliberately refuses live `sk_live_` keys. Verified test deposits are recorded as balanced debit/credit journal entries in the backend; journal rows are immutable and database-enforced to balance. This is a ledger foundation, not authorization to accept live customer funds.
 
 ## API
 - `GET /health`
