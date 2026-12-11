@@ -12,7 +12,7 @@ export function mapFlutterwaveBankCode(paystackBankName: string, flutterwaveBank
   const target = normalizeBankName(paystackBankName);
   if (!target) return null;
   const matches = flutterwaveBanks.filter(bank => normalizeBankName(bank.name) === target);
-  return matches.length === 1 ? matches[0].code : null;
+  return matches.length === 1 ? (matches[0]?.code ?? null) : null;
 }
 
 export async function listFlutterwaveBanks(): Promise<FlutterwaveBank[]> {
