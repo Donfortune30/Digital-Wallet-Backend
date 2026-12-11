@@ -24,3 +24,17 @@ test("classifies Flutterwave provider errors without exposing provider payloads"
   assert.throws(() => parseFlutterwaveResolution(false, { status: "failed" }, "0123456789", 429),
     (error: unknown) => error instanceof Error && error.message === "FLUTTERWAVE_RESOLUTION_FAILED");
 });
+
+
+test("maps provider bank codes by an unambiguous normalized bank name", async () => {
+  const { mapFlutterwaveBankCode } = await import("./flutterwave");
+  assert.equal(mapFlutterwaveBankCode("Access Bank", [
+    { code: "044", name: "Access Bank Plc" },
+    { code: "058", name: "Guaranty Trust Bank" }
+  ]), "044");
+  assert.equal(mapFlutterwaveBankCode("Unknown Bank", [{ code: "999", name: "Another Bank" }]), null);
+  assert.equal(mapFlutterwaveBankCode("Access Bank", [
+    { code: "044", name: "Access Bank" },
+    { code: "045", name: "Access Bank PLC" }
+  ]), null);
+});
