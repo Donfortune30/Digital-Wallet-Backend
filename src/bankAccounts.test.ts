@@ -24,3 +24,22 @@ test("rejects null and non-object request bodies", () => {
   assert.deepEqual(parseBankResolutionInput(null), { success: false });
   assert.deepEqual(parseBankResolutionInput("0123456789"), { success: false });
 });
+
+import { parsePaystackResolution, BankResolutionFailure } from "./bankAccounts";
+
+test("accepts a successful provider response for the exact requested account", () => {
+  assert.deepEqual(parsePaystackResolution(true, { status: true, data: { account_number: "0123456789", account_name: "TEST CUSTOMER" } }, "0123456789"), { accountName: "TEST CUSTOMER" });
+});
+
+test("classifies provider HTTP errors", () => {
+  assert.throws(() => parsePaystackResolution(false, { status: false }, "0123456789"), (error: unknown) => error instanceof BankResolutionFailure && error.reason === "provider_http_error");
+});
+
+test("rejects missing or mismatched returned account numbers", () => {
+  assert.throws(() => parsePaystackResolution(true, { status: true, data: { account_name: "TEST" } }, "0123456789"), (error: unknown) => error instanceof BankResolutionFailure && error.reason === "provider_account_number_missing");
+  assert.throws(() => parsePaystackResolution(true, { status: true, data: { account_number: "9999999999", account_name: "TEST" } }, "0123456789"), (error: unknown) => error instanceof BankResolutionFailure && error.reason === "provider_account_number_mismatch");
+});
+
+test("rejects provider responses without a confirmed account name", () => {
+  assert.throws(() => parsePaystackResolution(true, { status: true, data: { account_number: "0123456789" } }, "0123456789"), (error: unknown) => error instanceof BankResolutionFailure && error.reason === "provider_account_name_missing");
+});

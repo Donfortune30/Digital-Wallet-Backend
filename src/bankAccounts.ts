@@ -41,21 +41,39 @@ export async function listNigerianBanks(): Promise<BankOption[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function resolveNigerianBankAccount(accountNumber: string, bankCode: string): Promise<ResolvedBankAccount> {
-  const response = await fetch(
-    `${PAYSTACK_API}/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
-    {
-      headers: { Authorization: `Bearer ${testSecret()}`, Accept: "application/json" },
-      signal: AbortSignal.timeout(12_000)
-    }
-  );
-  const body = await response.json() as PaystackEnvelope<{ account_number?: string; account_name?: string }>;
+export class BankResolutionFailure extends Error {
+  constructor(readonly reason: string) { super("ACCOUNT_RESOLUTION_FAILED"); }
+}
+
+export function parsePaystackResolution(httpOk: boolean, body: PaystackEnvelope<{ account_number?: string; account_name?: string }>, expectedAccountNumber: string): ResolvedBankAccount {
+  if (!httpOk) throw new BankResolutionFailure("provider_http_error");
+  if (body.status !== true) throw new BankResolutionFailure("provider_rejected_request");
   const returnedNumber = body.data?.account_number?.replace(/\D/g, "");
+  if (!returnedNumber) throw new BankResolutionFailure("provider_account_number_missing");
+  if (returnedNumber !== expectedAccountNumber) throw new BankResolutionFailure("provider_account_number_mismatch");
   const accountName = body.data?.account_name?.trim();
-  if (!response.ok || body.status !== true || returnedNumber !== accountNumber || !accountName || accountName.length > 120) {
-    throw new Error("ACCOUNT_RESOLUTION_FAILED");
-  }
+  if (!accountName) throw new BankResolutionFailure("provider_account_name_missing");
+  if (accountName.length > 120) throw new BankResolutionFailure("provider_account_name_invalid");
   return { accountName };
+}
+
+function failureReason(error: unknown): string {
+  if (error instanceof BankResolutionFailure) return error.reason;
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return "provider_timeout";
+  if (error instanceof TypeError) return "provider_network_error";
+  if (error instanceof Error && error.message === "TEST_PROVIDER_NOT_CONFIGURED") return "test_provider_not_configured";
+  return "unexpected_provider_response";
+}
+
+export async function resolveNigerianBankAccount(accountNumber: string, bankCode: string): Promise<ResolvedBankAccount> {
+  const response = await fetch(PAYSTACK_API + "/bank/resolve?account_number=" + encodeURIComponent(accountNumber) + "&bank_code=" + encodeURIComponent(bankCode), {
+    headers: { Authorization: "Bearer " + testSecret(), Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000)
+  });
+  let body: PaystackEnvelope<{ account_number?: string; account_name?: string }>;
+  try { body = await response.json() as PaystackEnvelope<{ account_number?: string; account_name?: string }>; }
+  catch { throw new BankResolutionFailure("provider_invalid_json"); }
+  return parsePaystackResolution(response.ok, body, accountNumber);
 }
 
 const bankListLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false });
@@ -86,7 +104,8 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
     if (error instanceof Error && error.message === "TEST_PROVIDER_NOT_CONFIGURED") {
       res.status(503).json({ error: "Bank verification is not configured for the test environment." }); return;
     }
-    res.status(502).json({ error: "We could not verify these bank details. Check the account number and bank, then try again." });
+    console.warn("Paystack bank account resolution failed", { reason: failureReason(error) });
+    res.status(502).json({ error: "We could not verify these bank details. The bank provider could not confirm the account. Please try again later or check the details." });
   }
 });
 
