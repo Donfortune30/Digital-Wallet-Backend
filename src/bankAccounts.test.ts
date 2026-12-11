@@ -25,7 +25,7 @@ test("rejects null and non-object request bodies", () => {
   assert.deepEqual(parseBankResolutionInput("0123456789"), { success: false });
 });
 
-import { parsePaystackResolution, BankResolutionFailure } from "./bankAccounts";
+import { parsePaystackResolution, BankResolutionFailure, parseProviderRetryAfterSeconds } from "./bankAccounts";
 
 test("accepts a successful provider response for the exact requested account", () => {
   assert.deepEqual(parsePaystackResolution(true, { status: true, data: { account_number: "0123456789", account_name: "TEST CUSTOMER" } }, "0123456789"), { accountName: "TEST CUSTOMER" });
@@ -55,4 +55,24 @@ test("classifies Paystack 429 responses and preserves a bounded retry delay", ()
       error.httpStatus === 429 &&
       error.retryAfterSeconds === 45
   );
+});
+
+
+test("parses numeric Paystack retry headers and Unix reset timestamps", () => {
+  const now = 1_800_000_000_000;
+  assert.equal(parseProviderRetryAfterSeconds("120", null, now), 120);
+  assert.equal(parseProviderRetryAfterSeconds(String(now / 1000 + 75), null, now), 75);
+  assert.equal(parseProviderRetryAfterSeconds(null, "45", now), 45);
+});
+
+test("parses HTTP-date Retry-After and uses a safe 15-minute fallback", () => {
+  const now = Date.parse("2026-12-11T19:00:00.000Z");
+  assert.equal(parseProviderRetryAfterSeconds(null, "Fri, 11 Dec 2026 19:02:00 GMT", now), 120);
+  assert.equal(parseProviderRetryAfterSeconds(null, null, now), 900);
+  assert.equal(parseProviderRetryAfterSeconds("not-a-reset", "invalid", now), 900);
+});
+
+test("bounds provider retry windows to fifteen minutes", () => {
+  const now = 1_800_000_000_000;
+  assert.equal(parseProviderRetryAfterSeconds("3600", null, now), 900);
 });
