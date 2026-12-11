@@ -6,11 +6,12 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
-import { pool, inTransaction } from "./db";
+import { pool } from "./db";
 import { AuthRequest, requireAuth, signToken } from "./auth";
 import { initializePaystack, validWebhookSignature, verifyPaystack } from "./paystack";
 import { serializePaymentTransaction } from "./transactions";
-import { buildDepositJournalEntries } from "./ledger";
+import { startDepositReconciliation } from "./depositReconciliation";
+import { creditVerifiedPayment } from "./depositCredits";
 import adminRouter from "./admin";
 import adminVerificationRouter from "./adminVerification";
 import customerRouter from "./customer";
@@ -131,41 +132,6 @@ app.post("/v1/payments/paystack/verify", requireAuth, async (req: AuthRequest, r
   }
 });
 
-async function creditVerifiedPayment(payment: { reference: string; amount: number; currency: string; status: string }): Promise<void> {
-  if (payment.status !== "success" || payment.currency !== "NGN" || !Number.isSafeInteger(payment.amount) || payment.amount <= 0) return;
-  await inTransaction(async client => {
-    const result = await client.query("SELECT user_id,amount_kobo,status FROM payments WHERE reference=$1 FOR UPDATE", [payment.reference]);
-    if (!result.rowCount) return;
-    const row = result.rows[0];
-    if (row.status === "success") return;
-    if (Number(row.amount_kobo) !== payment.amount) throw new Error("Verified amount mismatch.");
-    const accounts = await client.query(
-      "SELECT id,account_code FROM ledger_accounts WHERE currency='NGN' AND (user_id=$1 OR account_code='paystack_clearing_ngn') FOR UPDATE",
-      [row.user_id]
-    );
-    const walletAccount = accounts.rows.find((account: { account_code: string }) => account.account_code === `customer_wallet:${row.user_id}`);
-    const clearingAccount = accounts.rows.find((account: { account_code: string }) => account.account_code === "paystack_clearing_ngn");
-    if (!walletAccount || !clearingAccount) throw new Error("Required ledger accounts are unavailable.");
-
-    const batch = await client.query(
-      "INSERT INTO ledger_batches(reference,source_type,source_reference,amount_kobo,currency) VALUES($1,'paystack_deposit',$1,$2,'NGN') RETURNING id",
-      [payment.reference, payment.amount]
-    );
-    const entries = buildDepositJournalEntries(clearingAccount.id, walletAccount.id, payment.amount);
-    for (const entry of entries) {
-      await client.query(
-        "INSERT INTO ledger_entries(batch_id,account_id,direction,amount_kobo,currency) VALUES($1,$2,$3,$4,$5)",
-        [batch.rows[0].id, entry.accountId, entry.direction, entry.amountKobo, entry.currency]
-      );
-    }
-
-    await client.query("UPDATE payments SET status='success',verified_at=NOW() WHERE reference=$1", [payment.reference]);
-    await client.query("UPDATE wallets SET balance_kobo=balance_kobo+$1 WHERE user_id=$2", [payment.amount, row.user_id]);
-    await client.query("INSERT INTO wallet_ledger(user_id,reference,entry_type,amount_kobo) VALUES($1,$2,'deposit',$3) ON CONFLICT(reference) DO NOTHING",
-      [row.user_id, payment.reference, payment.amount]);
-  });
-}
-
 app.use("/v1", bankAccountsRouter);
 app.use("/v1", customerRouter);
 
@@ -176,5 +142,8 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 const port = Number(process.env.PORT ?? 10000);
-if (require.main === module) app.listen(port, "0.0.0.0", () => console.log(`Digital Wallet API listening on ${port}`));
+if (require.main === module) {
+  app.listen(port, "0.0.0.0", () => console.log(`Digital Wallet API listening on ${port}`));
+  startDepositReconciliation();
+}
 export { app };

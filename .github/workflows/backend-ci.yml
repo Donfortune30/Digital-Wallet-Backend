@@ -40,5 +40,5 @@ jobs:
         run: npm run build
       - name: Run unit tests
         run: npm test
-      - name: Verify ledger migration on disposable PostgreSQL
+      - name: Verify database migrations on disposable PostgreSQL
         run: npm run test:db-migration
