@@ -136,7 +136,7 @@ router.get("/customers/:id", async (req, res) => {
         [customerId]
       ),
       pool.query(
-        "SELECT document_type,document_reference,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10",
+        "SELECT document_type,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10",
         [customerId]
       )
     ]);
