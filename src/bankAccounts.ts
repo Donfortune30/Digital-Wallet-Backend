@@ -2,7 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { AuthRequest, requireAuth } from "./auth";
-import { flutterwaveTestConfigured, resolveWithFlutterwave } from "./flutterwave";
+import { flutterwaveTestConfigured, listFlutterwaveBanks, mapFlutterwaveBankCode, resolveWithFlutterwave } from "./flutterwave";
 
 const router = Router();
 const PAYSTACK_API = "https://api.paystack.co";
@@ -116,6 +116,19 @@ function currentProviderCooldownSeconds(): number {
   return Math.max(0, Math.ceil((providerCooldownUntil - Date.now()) / 1000));
 }
 
+async function resolveWithFlutterwaveUsingBankIdentity(accountNumber: string, paystackBankCode: string): Promise<ResolvedBankAccount> {
+  // Never assume provider bank codes are interchangeable. Resolve the selected
+  // Paystack code to its bank name, then match that identity against Flutterwave's
+  // current Nigerian bank directory. Ambiguous or missing matches fail closed.
+  const paystackBanks = await listNigerianBanks();
+  const selectedBank = paystackBanks.find(bank => bank.code === paystackBankCode);
+  if (!selectedBank) throw new Error("BANK_IDENTITY_NOT_FOUND");
+  const flutterwaveBanks = await listFlutterwaveBanks();
+  const flutterwaveBankCode = mapFlutterwaveBankCode(selectedBank.name, flutterwaveBanks);
+  if (!flutterwaveBankCode) throw new Error("FLUTTERWAVE_BANK_MAPPING_NOT_FOUND");
+  return resolveWithFlutterwave(accountNumber, flutterwaveBankCode);
+}
+
 router.get("/banks", requireAuth, bankListLimit, async (_req, res) => {
   try {
     res.setHeader("Cache-Control", "private, max-age=3600");
@@ -137,7 +150,7 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
   if (cooldownSeconds > 0) {
     if (flutterwaveTestConfigured()) {
       try {
-        const result = await resolveWithFlutterwave(parsed.data.accountNumber, parsed.data.bankCode);
+        const result = await resolveWithFlutterwaveUsingBankIdentity(parsed.data.accountNumber, parsed.data.bankCode);
         res.setHeader("Cache-Control", "no-store");
         res.json({ status: "verified", accountName: result.accountName, verifiedAt: new Date().toISOString(), provider: "flutterwave" });
       } catch {
@@ -171,7 +184,7 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
       });
       if (flutterwaveTestConfigured()) {
         try {
-          const result = await resolveWithFlutterwave(parsed.data.accountNumber, parsed.data.bankCode);
+          const result = await resolveWithFlutterwaveUsingBankIdentity(parsed.data.accountNumber, parsed.data.bankCode);
           res.setHeader("Cache-Control", "no-store");
           res.json({ status: "verified", accountName: result.accountName, verifiedAt: new Date().toISOString(), provider: "flutterwave" });
         } catch {
