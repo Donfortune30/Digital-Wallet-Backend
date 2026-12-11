@@ -13,8 +13,8 @@ export function parseBankResolutionInput(value: unknown):
   | { success: true; data: { accountNumber: string; bankCode: string } }
   | { success: false } {
   const parsed = z.object({
-    accountNumber: z.string().regex(/^\\d{10}$/),
-    bankCode: z.string().regex(/^\\d{2,10}$/)
+    accountNumber: z.string().regex(/^\d{10}$/),
+    bankCode: z.string().regex(/^\d{2,10}$/)
   }).strict().safeParse(value);
   return parsed.success ? { success: true, data: parsed.data } : { success: false };
 }
