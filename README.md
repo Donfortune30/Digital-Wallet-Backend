@@ -9,9 +9,10 @@ Private API for the Digital Wallet Android client. This repository contains serv
 - Paystack **test-mode** deposit initialization and server-side verification
 - Signed webhook validation and idempotent wallet crediting
 - PostgreSQL schema/migrations, including an immutable double-entry journal for verified wallet deposits
+- Automated, bounded Paystack test-mode reconciliation for older pending deposits with retry backoff and duplicate-credit protection
 - Authenticated Nigerian bank list and Paystack test-mode account-name resolution (lookup only; no transfers or beneficiary persistence)
 
-This is an integration foundation, not a production-ready financial service. Withdrawals, bank account enquiry, transfers, airtime, data, bills, KYC, admin operations, reconciliation and customer support are not implemented yet. No live funds should be accepted.
+This is an integration foundation, not a production-ready financial service. Withdrawals, bank account enquiry, transfers, airtime, data, bills, KYC, admin operations and customer support are not implemented yet. Deposit reconciliation runs automatically in bounded batches in Paystack test mode only. No live funds should be accepted.
 
 ## Local setup
 1. Use Node.js 20 or newer and PostgreSQL.

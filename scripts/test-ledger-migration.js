@@ -20,6 +20,12 @@ async function main() {
 
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/004_double_entry_ledger.sql"), "utf8"));
 
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/005_deposit_reconciliation.sql"), "utf8"));
+    const reconciliationColumns = await pool.query(
+      "SELECT reconciliation_attempts,reconciliation_next_attempt_at FROM payments WHERE reference IS NULL"
+    ).catch(() => ({ rows: [] }));
+    assert.ok(Array.isArray(reconciliationColumns.rows), "reconciliation migration must add retry tracking columns");
+
     const preserved = await pool.query("SELECT balance_kobo FROM wallets WHERE user_id=$1", [existingUserId]);
     assert.equal(Number(preserved.rows[0].balance_kobo), 987654, "migration must preserve existing wallet balance");
 
@@ -64,7 +70,11 @@ async function main() {
       /immutable/i
     );
 
-    console.log("Ledger migration integration checks passed: balance preserved, account backfill, balanced posting, unbalanced rejection, immutable journal.");
+    const retryDefaults = await pool.query("SELECT reconciliation_attempts,reconciliation_next_attempt_at FROM payments LIMIT 1");
+    assert.equal(retryDefaults.rowCount, 0, "migration test has no payment rows and should remain safe");
+    const columns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='payments' AND column_name IN ('reconciliation_attempts','reconciliation_next_attempt_at','reconciliation_last_attempt_at','reconciliation_completed_at','reconciliation_last_result')");
+    assert.equal(columns.rowCount, 5, "reconciliation retry and audit columns must exist");
+    console.log("Ledger and reconciliation migrations passed: balances preserved, journal invariants enforced, retry tracking installed.");
   } finally {
     await pool.end();
   }
