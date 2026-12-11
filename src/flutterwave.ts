@@ -1,4 +1,4 @@
-import { BankResolutionFailure, ResolvedBankAccount } from "./bankAccounts";
+import type { ResolvedBankAccount } from "./bankAccounts";
 
 const FLUTTERWAVE_API = "https://api.flutterwave.com/v3";
 
@@ -13,13 +13,13 @@ export function parseFlutterwaveResolution(
   expectedAccountNumber: string,
   httpStatus?: number
 ): ResolvedBankAccount {
-  if (!httpOk) throw new BankResolutionFailure(httpStatus === 429 ? "fallback_rate_limited" : "fallback_http_error", httpStatus);
-  if (body.status !== "success") throw new BankResolutionFailure("fallback_rejected_request", httpStatus);
+  if (!httpOk) throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
+  if (body.status !== "success") throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
   const returnedNumber = body.data?.account_number?.replace(/\D/g, "");
-  if (!returnedNumber) throw new BankResolutionFailure("fallback_account_number_missing", httpStatus);
-  if (returnedNumber !== expectedAccountNumber) throw new BankResolutionFailure("fallback_account_number_mismatch", httpStatus);
+  if (!returnedNumber) throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
+  if (returnedNumber !== expectedAccountNumber) throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
   const accountName = body.data?.account_name?.trim();
-  if (!accountName || accountName.length > 120) throw new BankResolutionFailure("fallback_account_name_invalid", httpStatus);
+  if (!accountName || accountName.length > 120) throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
   return { accountName };
 }
 
@@ -38,6 +38,6 @@ export async function resolveWithFlutterwave(accountNumber: string, bankCode: st
   });
   let body: { status?: string; data?: { account_number?: string; account_name?: string } };
   try { body = await response.json() as typeof body; }
-  catch { throw new BankResolutionFailure("fallback_invalid_json", response.status); }
+  catch { throw new Error("FLUTTERWAVE_RESOLUTION_FAILED"); }
   return parseFlutterwaveResolution(response.ok, body, accountNumber, response.status);
 }
