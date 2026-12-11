@@ -10,13 +10,13 @@ Private API for the Digital Wallet Android client. This repository contains serv
 - Signed webhook validation and idempotent wallet crediting
 - PostgreSQL schema/migrations, including an immutable double-entry journal for verified wallet deposits
 - Automated, bounded Paystack test-mode reconciliation for older pending deposits with retry backoff and duplicate-credit protection
-- Authenticated Nigerian bank list and Paystack test-mode account-name resolution (lookup only; no transfers or beneficiary persistence)
+- Authenticated Nigerian bank list and instant account-name resolution with Paystack primary and optional Flutterwave test-mode fallback (lookup only; no transfers or beneficiary persistence)
 
 This is an integration foundation, not a production-ready financial service. Withdrawals, bank account enquiry, transfers, airtime, data, bills, KYC, admin operations and customer support are not implemented yet. Deposit reconciliation runs automatically in bounded batches in Paystack test mode only. No live funds should be accepted.
 
 ## Local setup
 1. Use Node.js 20 or newer and PostgreSQL.
-2. Copy `.env.example` to `.env` and set a private database URL, a random JWT secret (32+ characters), and Paystack test credentials.
+2. Copy `.env.example` to `.env` and set a private database URL, a random JWT secret (32+ characters), Paystack test credentials, and (for fallback verification) Flutterwave test credentials.
 3. Install dependencies with `npm install`.
 4. Run `npm run db:migrate`.
 5. Run `npm run dev`; health check: `GET /health`.
@@ -47,10 +47,12 @@ Render deployment and a managed PostgreSQL database are separate steps. Set `DAT
 
 
 ## Bank account name lookup (test mode only)
-- The backend requires `PAYSTACK_SECRET_KEY` to begin with `sk_test_`; live keys are refused.
+- The primary provider requires `PAYSTACK_SECRET_KEY` to begin with `sk_test_`; live keys are refused.
+- If Paystack returns HTTP 429 or its cooldown is active, the backend immediately uses Flutterwave only when `FLUTTERWAVE_SECRET_KEY` is configured with a test key beginning `FLWSECK_TEST-`. Live Flutterwave keys are refused by this fallback.
 - `GET /v1/banks` returns active Nigerian bank names and provider bank codes. The list is cached privately for up to one hour by clients.
-- `POST /v1/bank-accounts/resolve` accepts only a 10-digit account number and numeric bank code. It calls Paystack's `GET /bank/resolve` endpoint server-side and returns only the resolved account name and verification timestamp.
+- `POST /v1/bank-accounts/resolve` accepts only a 10-digit account number and numeric bank code. It calls Paystack's `GET /bank/resolve` endpoint server-side, and on Paystack 429/cooldown can call Flutterwave's `POST /v3/accounts/resolve` endpoint server-side when the Flutterwave test key is configured. It returns only the provider-confirmed account name and verification timestamp.
 - Account resolution is rate-limited to 8 requests per minute per client. Invalid provider responses and provider outages fail closed.
-- Account numbers are not logged, stored, or returned in the response. No beneficiary is created or saved.
+- Every new lookup performs a live provider lookup; no 24-hour verification cache is used. Account numbers are not logged, stored, or returned in the response. No beneficiary is created or saved.
+- The fallback verifies that the returned account number exactly matches the requested account number before accepting the returned name. Provider credentials remain server-side in Render environment variables.
 - This is an account-name lookup only. It does not create a transfer recipient, initiate a transfer, debit a wallet, or authorize a withdrawal. A future payout flow must perform a fresh server-side resolution immediately before any payout and require customer confirmation of the returned name.
 - Paystack test credentials may not resolve real customer accounts; the Android app must clearly show that this is test-environment functionality.
