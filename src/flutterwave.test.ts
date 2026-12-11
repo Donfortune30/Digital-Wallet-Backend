@@ -1,8 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseFlutterwaveResolution } from "./flutterwave";
+import { parseFlutterwaveBanks, parseFlutterwaveResolution } from "./flutterwave";
 
-test("accepts Flutterwave test response only for the exact requested account", () => {
+test("accepts Flutterwave Nigerian bank directory and preserves provider bank codes", () => {
+  assert.deepEqual(parseFlutterwaveBanks(true, {
+    status: "success",
+    data: [
+      { code: "044", name: "Access Bank Plc" },
+      { code: 58, name: "Guaranty Trust Bank" },
+      { code: "bad-code", name: "Invalid Bank" },
+      { code: "099", name: "  " }
+    ]
+  }), [
+    { code: "044", name: "Access Bank Plc" },
+    { code: "58", name: "Guaranty Trust Bank" }
+  ]);
+});
+
+test("rejects an unavailable or malformed Flutterwave bank directory", () => {
+  assert.throws(() => parseFlutterwaveBanks(false, { status: "success", data: [] }));
+  assert.throws(() => parseFlutterwaveBanks(true, { status: "error", data: [] }));
+});
+
+test("accepts Flutterwave resolution only for the exact requested account", () => {
   assert.deepEqual(parseFlutterwaveResolution(true, {
     status: "success",
     data: { account_number: "0123456789", account_name: "TEST CUSTOMER" }
@@ -20,21 +40,7 @@ test("rejects mismatched account number and missing account name", () => {
   }, "0123456789"));
 });
 
-test("classifies Flutterwave provider errors without exposing provider payloads", () => {
-  assert.throws(() => parseFlutterwaveResolution(false, { status: "failed" }, "0123456789", 429),
+test("rejects provider errors without exposing provider payloads", () => {
+  assert.throws(() => parseFlutterwaveResolution(false, { status: "failed" }, "0123456789"),
     (error: unknown) => error instanceof Error && error.message === "FLUTTERWAVE_RESOLUTION_FAILED");
-});
-
-
-test("maps provider bank codes by an unambiguous normalized bank name", async () => {
-  const { mapFlutterwaveBankCode } = await import("./flutterwave");
-  assert.equal(mapFlutterwaveBankCode("Access Bank", [
-    { code: "044", name: "Access Bank Plc" },
-    { code: "058", name: "Guaranty Trust Bank" }
-  ]), "044");
-  assert.equal(mapFlutterwaveBankCode("Unknown Bank", [{ code: "999", name: "Another Bank" }]), null);
-  assert.equal(mapFlutterwaveBankCode("Access Bank", [
-    { code: "044", name: "Access Bank" },
-    { code: "045", name: "Access Bank PLC" }
-  ]), null);
 });
