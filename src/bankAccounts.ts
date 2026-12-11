@@ -39,7 +39,7 @@ const resolutionLimit = rateLimit({ windowMs: 60_000, limit: 8, standardHeaders:
 router.get("/banks", requireAuth, bankListLimit, async (_req, res) => {
   try {
     const banks = await listNigerianBanks();
-    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("Cache-Control", "private, no-store");
     res.json({ banks });
   } catch (error) {
     if (error instanceof Error && error.message === "FLUTTERWAVE_TEST_PROVIDER_NOT_CONFIGURED") {
