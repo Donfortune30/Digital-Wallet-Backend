@@ -24,7 +24,7 @@ export function parseFlutterwaveBanks(
   return body.data.flatMap(bank => {
     const code = typeof bank.code === "number" ? String(bank.code) : bank.code;
     const name = bank.name?.trim();
-    return typeof code === "string" && /^\\d{2,10}$/.test(code) && name
+    return typeof code === "string" && /^\d{2,10}$/.test(code) && name
       ? [{ code, name }]
       : [];
   });
@@ -47,7 +47,7 @@ export function parseFlutterwaveResolution(
   expectedAccountNumber: string
 ): ResolvedBankAccount {
   if (!httpOk || body.status !== "success") throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
-  const returnedNumber = body.data?.account_number?.replace(/\\D/g, "");
+  const returnedNumber = body.data?.account_number?.replace(/\D/g, "");
   if (!returnedNumber || returnedNumber !== expectedAccountNumber) throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
   const accountName = body.data?.account_name?.trim();
   if (!accountName || accountName.length > 120) throw new Error("FLUTTERWAVE_RESOLUTION_FAILED");
