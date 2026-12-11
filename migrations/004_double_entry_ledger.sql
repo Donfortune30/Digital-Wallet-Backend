@@ -69,18 +69,24 @@ DECLARE
   entry_count INTEGER;
   batch_currency CHAR(3);
   currency_count INTEGER;
+  target_batch_id UUID;
 BEGIN
-  SELECT currency INTO batch_currency FROM ledger_batches WHERE id = NEW.batch_id;
+  IF TG_TABLE_NAME = 'ledger_batches' THEN
+    target_batch_id := NEW.id;
+  ELSE
+    target_batch_id := NEW.batch_id;
+  END IF;
+  SELECT currency INTO batch_currency FROM ledger_batches WHERE id = target_batch_id;
   SELECT
     COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'debit'),0),
     COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'credit'),0),
     COUNT(*),
     COUNT(DISTINCT currency)
   INTO debit_total,credit_total,entry_count,currency_count
-  FROM ledger_entries WHERE batch_id = NEW.batch_id;
+  FROM ledger_entries WHERE batch_id = target_batch_id;
 
   IF entry_count < 2 OR debit_total <> credit_total OR currency_count <> 1 OR
-     EXISTS (SELECT 1 FROM ledger_entries WHERE batch_id=NEW.batch_id AND currency<>batch_currency) THEN
+     EXISTS (SELECT 1 FROM ledger_entries WHERE batch_id=target_batch_id AND currency<>batch_currency) THEN
     RAISE EXCEPTION 'Ledger batch must contain at least two balanced entries in one currency';
   END IF;
   RETURN NULL;
@@ -90,6 +96,12 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS ledger_batch_balance_check ON ledger_entries;
 CREATE CONSTRAINT TRIGGER ledger_batch_balance_check
 AFTER INSERT ON ledger_entries
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION enforce_balanced_ledger_batch();
+
+DROP TRIGGER IF EXISTS ledger_batch_nonempty_check ON ledger_batches;
+CREATE CONSTRAINT TRIGGER ledger_batch_nonempty_check
+AFTER INSERT ON ledger_batches
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION enforce_balanced_ledger_batch();
 
