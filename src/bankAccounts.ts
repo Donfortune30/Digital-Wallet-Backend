@@ -2,6 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { AuthRequest, requireAuth } from "./auth";
+import { flutterwaveTestConfigured, resolveWithFlutterwave } from "./flutterwave";
 
 const router = Router();
 const PAYSTACK_API = "https://api.paystack.co";
@@ -134,6 +135,17 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
   }
   const cooldownSeconds = currentProviderCooldownSeconds();
   if (cooldownSeconds > 0) {
+    if (flutterwaveTestConfigured()) {
+      try {
+        const result = await resolveWithFlutterwave(parsed.data.accountNumber, parsed.data.bankCode);
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ status: "verified", accountName: result.accountName, verifiedAt: new Date().toISOString(), provider: "flutterwave" });
+      } catch {
+        console.warn("Fallback bank account resolution failed", { provider: "flutterwave", reason: "fallback_provider_unavailable" });
+        res.status(502).json({ error: "We could not verify these bank details right now. Please try again shortly." });
+      }
+      return;
+    }
     res.setHeader("Retry-After", String(cooldownSeconds));
     res.status(429).json({ error: "Account verification is temporarily busy. Please wait before trying again.", retryAfterSeconds: cooldownSeconds });
     return;
@@ -157,6 +169,17 @@ router.post("/bank-accounts/resolve", requireAuth, resolutionLimit, async (req: 
         providerHttpStatus: 429,
         retryAfterSeconds
       });
+      if (flutterwaveTestConfigured()) {
+        try {
+          const result = await resolveWithFlutterwave(parsed.data.accountNumber, parsed.data.bankCode);
+          res.setHeader("Cache-Control", "no-store");
+          res.json({ status: "verified", accountName: result.accountName, verifiedAt: new Date().toISOString(), provider: "flutterwave" });
+        } catch {
+          console.warn("Fallback bank account resolution failed", { provider: "flutterwave", reason: "fallback_provider_unavailable" });
+          res.status(502).json({ error: "We could not verify these bank details right now. Please try again shortly." });
+        }
+        return;
+      }
       res.setHeader("Retry-After", String(retryAfterSeconds));
       res.status(429).json({ error: "Paystack is temporarily limiting account checks. Please wait before trying again.", retryAfterSeconds });
       return;
