@@ -223,14 +223,15 @@ router.get("/transactions", async (req, res) => {
 router.get("/kyc", async (req, res) => {
   const q = String(req.query.q ?? "").trim().slice(0, 100);
   const requestedStatus = String(req.query.status ?? "").trim();
-  const status = ["pending", "approved", "rejected"].includes(requestedStatus) ? requestedStatus : "";
+  const status = ["pending", "approved", "rejected", "not_submitted"].includes(requestedStatus) ? requestedStatus : "";
   const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
   const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit ?? "25"), 10) || 25));
   const values = [q, status];
-  const where = "($1='' OR u.full_name ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2='' OR k.status=$2)";
+  const where = "u.role='customer' AND ($1='' OR u.full_name ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%' OR u.phone ILIKE '%'||$1||'%') AND ($2='' OR ($2='not_submitted' AND k.id IS NULL) OR k.status=$2)";
+  const latestKyc = "LEFT JOIN LATERAL (SELECT id,document_type,status,submitted_at,reviewed_at FROM kyc_submissions WHERE user_id=u.id ORDER BY submitted_at DESC LIMIT 1) k ON TRUE";
   const [count, result] = await Promise.all([
-    pool.query("SELECT COUNT(*)::int AS total FROM kyc_submissions k JOIN users u ON u.id=k.user_id WHERE " + where, values),
-    pool.query("SELECT k.id,k.user_id,k.document_type,k.status,k.submitted_at,k.reviewed_at,u.full_name,u.email FROM kyc_submissions k JOIN users u ON u.id=k.user_id WHERE " + where + " ORDER BY CASE WHEN k.status='pending' THEN 0 ELSE 1 END,k.submitted_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
+    pool.query("SELECT COUNT(*)::int AS total FROM users u " + latestKyc + " WHERE " + where, values),
+    pool.query("SELECT u.id AS user_id,u.full_name,u.email,u.phone,k.id,k.document_type,COALESCE(k.status,'not_submitted') AS status,k.submitted_at,k.reviewed_at FROM users u " + latestKyc + " WHERE " + where + " ORDER BY CASE WHEN k.status='pending' THEN 0 WHEN k.id IS NULL THEN 1 ELSE 2 END,u.created_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
   ]);
   const total = count.rows[0].total;
   res.json({ submissions: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
