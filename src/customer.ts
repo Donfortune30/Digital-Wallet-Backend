@@ -59,7 +59,7 @@ router.delete("/me/profile/photo", async (req: AuthRequest, res) => {
 router.patch("/me/profile", async (req: AuthRequest, res) => {
   const parsed = z.object({
     fullName: z.string().trim().min(2).max(100),
-    phone: z.string().regex(/^0[789][01]\\d{8}$/),
+    phone: z.string().regex(/^0[789][01]\d{8}$/),
     address: z.string().trim().max(300).default(""),
     avatarUrl: z.string().url().max(1000).refine(value => value.startsWith("https://"), "Profile photo must use HTTPS.").nullable().optional()
   }).safeParse(req.body);
