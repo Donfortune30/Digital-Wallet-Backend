@@ -24,7 +24,10 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
       if (!result.rowCount || result.rows[0].account_status !== "active") {
         res.status(403).json({ error: "This account is suspended or unavailable." }); return;
       }
-      if (Number(payload.ver ?? 0) !== Number(result.rows[0].session_version ?? 0)) {\n        res.status(401).json({ error: "Your session has been revoked. Please sign in again." }); return;\n      }\n      next();
+      if (Number(payload.ver ?? 0) !== Number(result.rows[0].session_version ?? 0)) {
+        res.status(401).json({ error: "Your session has been revoked. Please sign in again." }); return;
+      }
+      next();
     }).catch(() => res.status(503).json({ error: "Account status could not be checked." }));
   } catch {
     res.status(401).json({ error: "Invalid or expired session." });
