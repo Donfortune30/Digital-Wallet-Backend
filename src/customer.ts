@@ -107,6 +107,16 @@ router.get("/me/kyc", async (req: AuthRequest, res) => {
 router.post("/me/kyc", express.raw({ type: ["application/pdf", "image/jpeg", "image/png", "image/webp"], limit: "5mb" }), async (req: AuthRequest, res) => {
   const documentType = z.enum(["national_id", "passport", "drivers_license", "voters_card", "proof_of_address"]).safeParse(req.header("x-kyc-document-type"));
   if (!documentType.success) { res.status(400).json({ error: "Choose a valid identity or proof-of-address document type." }); return; }
+  if (documentType.data === "proof_of_address") {
+    const identity = await pool.query(
+      "SELECT 1 FROM kyc_submissions WHERE user_id=$1 AND status='approved' AND document_type IN ('national_id','passport','drivers_license','voters_card') LIMIT 1",
+      [req.userId]
+    );
+    if (!identity.rowCount) {
+      res.status(409).json({ error: "Complete Tier 2 identity verification before submitting proof of address." });
+      return;
+    }
+  }
   if (!Buffer.isBuffer(req.body)) { res.status(415).json({ error: "Upload a PDF, JPEG, PNG or WebP identity document." }); return; }
   const mimeType = detectKycDocumentMime(req.body);
   if (!mimeType) { res.status(400).json({ error: "The identity document is invalid or exceeds the 5 MB limit." }); return; }
