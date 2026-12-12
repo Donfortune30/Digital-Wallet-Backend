@@ -93,10 +93,29 @@ router.put("/me/transaction-pin", pinLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ currentPin: pinSchema, newPin: pinSchema }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your current and new six-digit transaction PINs." }); return; }
   if (parsed.data.currentPin === parsed.data.newPin) { res.status(400).json({ error: "Choose a different transaction PIN." }); return; }
-  const outcome = await verifyAndUpdatePin(req.userId!, parsed.data.currentPin);
+  const outcome = await inTransaction(async client => {
+    const result = await client.query(
+      "SELECT transaction_pin_hash,transaction_pin_failed_attempts,transaction_pin_locked_until FROM users WHERE id=$1 FOR UPDATE",
+      [req.userId]
+    );
+    if (!result.rowCount || !result.rows[0].transaction_pin_hash) return "not_set" as const;
+    const row = result.rows[0];
+    const lockedUntil = row.transaction_pin_locked_until as Date | null;
+    if (lockedUntil && lockedUntil.getTime() > Date.now()) return "locked" as const;
+    if (!(await bcrypt.compare(parsed.data.currentPin, row.transaction_pin_hash))) {
+      const next = nextTransactionPinFailure(Number(row.transaction_pin_failed_attempts));
+      if (next.shouldLock) {
+        await client.query("UPDATE users SET transaction_pin_failed_attempts=0,transaction_pin_locked_until=NOW()+INTERVAL '15 minutes' WHERE id=$1", [req.userId]);
+      } else {
+        await client.query("UPDATE users SET transaction_pin_failed_attempts=$1 WHERE id=$2", [next.failedAttempts, req.userId]);
+      }
+      return "invalid" as const;
+    }
+    const hash = await bcrypt.hash(parsed.data.newPin, 12);
+    await client.query("UPDATE users SET transaction_pin_hash=$1,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2", [hash, req.userId]);
+    return "valid" as const;
+  });
   if (outcome !== "valid") { sendPinFailure(res, outcome); return; }
-  const hash = await bcrypt.hash(parsed.data.newPin, 12);
-  await pool.query("UPDATE users SET transaction_pin_hash=$1,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2", [hash, req.userId]);
   res.json({ success: true, isSet: true });
 });
 
