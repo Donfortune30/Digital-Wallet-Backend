@@ -1,5 +1,6 @@
 import { Router } from "express";
 import express from "express";
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
@@ -98,6 +99,10 @@ router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res)
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
   const updated = await pool.query("UPDATE users SET password_hash=$1,session_version=session_version+1 WHERE id=$2 AND password_hash=$3 RETURNING id", [passwordHash, req.userId, result.rows[0].password_hash]);
   if (!updated.rowCount) { res.status(409).json({ error: "Your password was changed by another request. Sign in again and retry." }); return; }
+  await pool.query(
+    "INSERT INTO customer_notifications(user_id,event_key,category,title,message) VALUES($1,$2,'security','Password changed','Your MARKPAY account password was changed. If you did not make this change, contact support immediately.') ON CONFLICT(user_id,event_key) DO NOTHING",
+    [req.userId, "password-change:" + crypto.randomUUID()]
+  );
   res.json({ success: true, sessionsRevoked: true, message: "Password updated. Sign in again with your new password." });
 });
 router.get("/me/kyc", async (req: AuthRequest, res) => {
