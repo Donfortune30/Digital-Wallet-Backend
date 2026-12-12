@@ -64,10 +64,10 @@ app.post("/v1/auth/register", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), as
   try {
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
     const result = await pool.query(
-      "INSERT INTO users (full_name,email,phone,password_hash) VALUES ($1,$2,$3,$4) RETURNING id,email,full_name",
+      "INSERT INTO users (full_name,email,phone,password_hash) VALUES ($1,$2,$3,$4) RETURNING id,email,full_name,session_version",
       [parsed.data.fullName, parsed.data.email, parsed.data.phone, passwordHash]
     );
-    res.status(201).json({ token: signToken(result.rows[0].id), user: result.rows[0] });
+    res.status(201).json({ token: signToken(result.rows[0].id, Number(result.rows[0].session_version ?? 0)), user: result.rows[0] });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") { res.status(409).json({ error: "Email or phone number already registered." }); return; }
     console.error("Registration failed:", error instanceof Error ? error.message : "unknown");
@@ -79,10 +79,10 @@ const loginSchema = z.object({ identifier: z.string().trim().min(3).max(254), pa
 app.post("/v1/auth/login", rateLimit({ windowMs: 15 * 60_000, limit: 10 }), async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Invalid login details." }); return; }
-  const result = await pool.query("SELECT id,email,full_name,password_hash FROM users WHERE email=$1 OR phone=$1 LIMIT 1", [parsed.data.identifier.toLowerCase()]);
+  const result = await pool.query("SELECT id,email,full_name,password_hash,session_version FROM users WHERE email=$1 OR phone=$1 LIMIT 1", [parsed.data.identifier.toLowerCase()]);
   const user = result.rows[0];
   if (!user || !(await bcrypt.compare(parsed.data.password, user.password_hash))) { res.status(401).json({ error: "Incorrect login details." }); return; }
-  res.json({ token: signToken(user.id), user: { id: user.id, email: user.email, full_name: user.full_name } });
+  res.json({ token: signToken(user.id, Number(user.session_version ?? 0)), user: { id: user.id, email: user.email, full_name: user.full_name } });
 });
 
 app.get("/v1/wallet", requireAuth, async (req: AuthRequest, res) => {
