@@ -81,10 +81,12 @@ router.patch("/me/profile", async (req: AuthRequest, res) => {
     );
     if (!current.rowCount) return { kind: "missing" as const };
     const approvals = await client.query(
-      "SELECT document_type FROM kyc_submissions WHERE user_id=$1 AND status='approved'",
+      "SELECT document_type,status FROM kyc_submissions WHERE user_id=$1 FOR UPDATE",
       [req.userId]
     );
-    const locks = getVerifiedProfileLocks(approvals.rows.map(row => String(row.document_type)));
+    const locks = getVerifiedProfileLocks(approvals.rows
+      .filter(row => row.status === "approved")
+      .map(row => String(row.document_type)));
     if (locks.fullName && parsed.data.fullName !== current.rows[0].full_name) {
       return { kind: "verified-name" as const };
     }
