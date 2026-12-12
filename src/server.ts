@@ -7,7 +7,7 @@ import { z } from "zod";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { pool } from "./db";
-import { AuthRequest, requireAuth, signToken } from "./auth";
+import { AuthRequest, requireAuth, createCustomerSession } from "./auth";
 import { initializePaystack, validWebhookSignature, verifyPaystack } from "./paystack";
 import { serializePaymentTransaction } from "./transactions";
 import { startDepositReconciliation } from "./depositReconciliation";
@@ -18,6 +18,7 @@ import customerRouter from "./customer";
 import bankAccountsRouter from "./bankAccounts";
 import beneficiariesRouter from "./beneficiaries";
 import transactionPinRouter from "./transactionPin";
+import sessionsRouter from "./sessions";
 
 const app = express();
 // Render terminates TLS and forwards requests through one trusted proxy.
@@ -57,7 +58,8 @@ const registerSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
   email: z.string().trim().email().max(254).transform(v => v.toLowerCase()),
   phone: z.string().regex(/^0[789][01]\d{8}$/),
-  password: z.string().min(10).max(72)
+  password: z.string().min(10).max(72),
+  deviceName: z.string().trim().min(1).max(120).default("Android device")
 });
 app.post("/v1/auth/register", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
@@ -68,7 +70,8 @@ app.post("/v1/auth/register", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), as
       "INSERT INTO users (full_name,email,phone,password_hash) VALUES ($1,$2,$3,$4) RETURNING id,email,full_name,session_version",
       [parsed.data.fullName, parsed.data.email, parsed.data.phone, passwordHash]
     );
-    res.status(201).json({ token: signToken(result.rows[0].id, Number(result.rows[0].session_version ?? 0)), user: result.rows[0] });
+    const token = await createCustomerSession(result.rows[0].id, Number(result.rows[0].session_version ?? 0), parsed.data.deviceName);
+    res.status(201).json({ token, user: result.rows[0] });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") { res.status(409).json({ error: "Email or phone number already registered." }); return; }
     console.error("Registration failed:", error instanceof Error ? error.message : "unknown");
@@ -76,14 +79,15 @@ app.post("/v1/auth/register", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), as
   }
 });
 
-const loginSchema = z.object({ identifier: z.string().trim().min(3).max(254), password: z.string().min(1).max(72) });
+const loginSchema = z.object({ identifier: z.string().trim().min(3).max(254), password: z.string().min(1).max(72), deviceName: z.string().trim().min(1).max(120).default("Android device") });
 app.post("/v1/auth/login", rateLimit({ windowMs: 15 * 60_000, limit: 10 }), async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Invalid login details." }); return; }
   const result = await pool.query("SELECT id,email,full_name,password_hash,session_version FROM users WHERE email=$1 OR phone=$1 LIMIT 1", [parsed.data.identifier.toLowerCase()]);
   const user = result.rows[0];
   if (!user || !(await bcrypt.compare(parsed.data.password, user.password_hash))) { res.status(401).json({ error: "Incorrect login details." }); return; }
-  res.json({ token: signToken(user.id, Number(user.session_version ?? 0)), user: { id: user.id, email: user.email, full_name: user.full_name } });
+  const token = await createCustomerSession(user.id, Number(user.session_version ?? 0), parsed.data.deviceName);
+  res.json({ token, user: { id: user.id, email: user.email, full_name: user.full_name } });
 });
 
 app.get("/v1/wallet", requireAuth, async (req: AuthRequest, res) => {
@@ -137,6 +141,7 @@ app.post("/v1/payments/paystack/verify", requireAuth, async (req: AuthRequest, r
 app.use("/v1", bankAccountsRouter);
 app.use("/v1", beneficiariesRouter);
 app.use("/v1", transactionPinRouter);
+app.use("/v1", sessionsRouter);
 app.use("/v1", customerRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
