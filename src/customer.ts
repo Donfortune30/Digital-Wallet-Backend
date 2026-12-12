@@ -21,7 +21,7 @@ router.get("/support", async (_req, res) => {
 router.use(requireAuth);
 router.get("/me/profile", async (req: AuthRequest, res) => {
   const result = await pool.query(
-    "SELECT full_name,email,phone,address,avatar_url,avatar_updated_at,(avatar_data IS NOT NULL) AS has_profile_photo,role,account_status,created_at," +
+    "SELECT full_name,email,phone,address,account_status," +
     "COALESCE((SELECT array_agg(document_type) FROM kyc_submissions WHERE user_id=users.id AND status='approved'),ARRAY[]::varchar[]) AS approved_document_types," +
     "(SELECT status FROM kyc_submissions WHERE user_id=users.id ORDER BY submitted_at DESC LIMIT 1) AS latest_kyc_status " +
     "FROM users WHERE id=$1", [req.userId]
