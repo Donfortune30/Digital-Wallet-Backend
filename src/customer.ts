@@ -1,5 +1,6 @@
 import { Router } from "express";
 import express from "express";
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
@@ -98,6 +99,10 @@ router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res)
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
   const updated = await pool.query("UPDATE users SET password_hash=$1,session_version=session_version+1 WHERE id=$2 AND password_hash=$3 RETURNING id", [passwordHash, req.userId, result.rows[0].password_hash]);
   if (!updated.rowCount) { res.status(409).json({ error: "Your password was changed by another request. Sign in again and retry." }); return; }
+  await pool.query(
+    "INSERT INTO customer_notifications(user_id,event_key,category,title,message) VALUES($1,$2,'security','Password changed','Your MARKPAY account password was changed. If you did not make this change, contact support immediately.') ON CONFLICT(user_id,event_key) DO NOTHING",
+    [req.userId, "password-change:" + crypto.randomUUID()]
+  );
   res.json({ success: true, sessionsRevoked: true, message: "Password updated. Sign in again with your new password." });
 });
 router.get("/me/kyc", async (req: AuthRequest, res) => {
@@ -131,6 +136,10 @@ router.post("/me/kyc", express.raw({ type: ["application/pdf", "image/jpeg", "im
       const result = await client.query(
         "INSERT INTO kyc_submissions(user_id,document_type,document_reference,document_ciphertext,document_nonce,document_auth_tag,document_mime_type,document_size_bytes) VALUES($1,$2,'',$3,$4,$5,$6,$7) RETURNING id,document_type,status,submitted_at",
         [req.userId, documentType.data, encrypted.ciphertext, encrypted.nonce, encrypted.authTag, encrypted.mimeType, encrypted.sizeBytes]
+      );
+      await client.query(
+        "INSERT INTO customer_notifications(user_id,event_key,category,title,message,reference) VALUES($1,$2,'kyc','Verification document received','Your document was received securely and is awaiting manual review.',$3) ON CONFLICT(user_id,event_key) DO NOTHING",
+        [req.userId, "kyc:" + result.rows[0].id + ":submitted", result.rows[0].id]
       );
       return result.rows[0];
     });

@@ -28,6 +28,10 @@ export async function createCustomerSession(userId: string, sessionVersion: numb
     "INSERT INTO customer_sessions(id,user_id,device_name,session_version,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '12 hours')",
     [sessionId, userId, deviceName.slice(0, 120), sessionVersion]
   );
+  await pool.query(
+    "INSERT INTO customer_notifications(user_id,event_key,category,title,message) VALUES($1,$2,'security','New sign-in','Your MARKPAY account was signed in on ' || $3 || '.') ON CONFLICT(user_id,event_key) DO NOTHING",
+    [userId, "signin:" + sessionId, deviceName.slice(0, 120)]
+  );
   return token;
 }
 

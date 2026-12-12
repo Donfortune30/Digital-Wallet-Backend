@@ -66,6 +66,10 @@ export async function creditVerifiedPayment(payment: VerifiedDeposit): Promise<b
       "UPDATE payments SET status='success',verified_at=NOW(),reconciliation_completed_at=NOW(),reconciliation_last_result='credited' WHERE reference=$1",
       [payment.reference]
     );
+    await client.query(
+      "INSERT INTO customer_notifications(user_id,event_key,category,title,message,reference) VALUES($1,$2,'transaction','Deposit successful',$3,$2) ON CONFLICT(user_id,event_key) DO NOTHING",
+      [row.user_id, "deposit:" + payment.reference, "Your wallet has been credited with NGN " + (payment.amount / 100).toFixed(2) + "."]
+    );
     return true;
   });
 }
