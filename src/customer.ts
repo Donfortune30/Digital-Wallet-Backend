@@ -2,9 +2,10 @@ import { Router } from "express";
 import express from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { pool } from "./db";
+import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
 import { detectProfilePhotoMime } from "./profilePhoto";
+import { detectKycDocumentMime, encryptKycDocument } from "./kycDocuments";
 
 const router = Router();
 router.get("/support", async (_req, res) => {
@@ -87,16 +88,31 @@ router.get("/me/kyc", async (req: AuthRequest, res) => {
   const result = await pool.query("SELECT id,document_type,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10", [req.userId]);
   res.json({ submissions: result.rows });
 });
-router.post("/me/kyc", async (req: AuthRequest, res) => {
-  const parsed = z.object({
-    documentType: z.enum(["national_id", "passport", "drivers_license", "voters_card"]),
-    maskedReference: z.string().trim().regex(/^[A-Za-z0-9* -]{4,24}$/)
-  }).safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Choose a document type and enter only a masked reference (never the full document number)." }); return; }
-  const pending = await pool.query("SELECT id FROM kyc_submissions WHERE user_id=$1 AND status='pending' LIMIT 1", [req.userId]);
-  if (pending.rowCount) { res.status(409).json({ error: "You already have a KYC submission awaiting review." }); return; }
-  const result = await pool.query("INSERT INTO kyc_submissions(user_id,document_type,document_reference) VALUES($1,$2,$3) RETURNING id,document_type,status,submitted_at",
-    [req.userId, parsed.data.documentType, parsed.data.maskedReference]);
-  res.status(201).json({ submission: result.rows[0], message: "Submission received for manual review. This is not an identity verification." });
+router.post("/me/kyc", express.raw({ type: ["application/pdf", "image/jpeg", "image/png", "image/webp"], limit: "5mb" }), async (req: AuthRequest, res) => {
+  const documentType = z.enum(["national_id", "passport", "drivers_license", "voters_card"]).safeParse(req.header("x-kyc-document-type"));
+  if (!documentType.success) { res.status(400).json({ error: "Choose a valid identity document type." }); return; }
+  if (!Buffer.isBuffer(req.body)) { res.status(415).json({ error: "Upload a PDF, JPEG, PNG or WebP identity document." }); return; }
+  const mimeType = detectKycDocumentMime(req.body);
+  if (!mimeType) { res.status(400).json({ error: "The identity document is invalid or exceeds the 5 MB limit." }); return; }
+  let encrypted;
+  try { encrypted = encryptKycDocument(req.body, mimeType); }
+  catch { res.status(503).json({ error: "Secure document storage is not configured. Please try again later." }); return; }
+  try {
+    const submission = await inTransaction(async client => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [String(req.userId)]);
+      const pending = await client.query("SELECT id FROM kyc_submissions WHERE user_id=$1 AND status='pending' LIMIT 1", [req.userId]);
+      if (pending.rowCount) return null;
+      const result = await client.query(
+        "INSERT INTO kyc_submissions(user_id,document_type,document_reference,document_ciphertext,document_nonce,document_auth_tag,document_mime_type,document_size_bytes) VALUES($1,$2,'',$3,$4,$5,$6,$7) RETURNING id,document_type,status,submitted_at",
+        [req.userId, documentType.data, encrypted.ciphertext, encrypted.nonce, encrypted.authTag, encrypted.mimeType, encrypted.sizeBytes]
+      );
+      return result.rows[0];
+    });
+    if (!submission) { res.status(409).json({ error: "You already have a KYC submission awaiting review." }); return; }
+    res.setHeader("Cache-Control", "private, no-store");
+    res.status(201).json({ submission, message: "Your identity document was received securely and is awaiting manual review. You are not verified yet." });
+  } catch {
+    res.status(503).json({ error: "Your KYC submission could not be saved. Please try again." });
+  }
 });
 export default router;

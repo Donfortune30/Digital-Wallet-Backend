@@ -12,11 +12,11 @@ Private API for the Digital Wallet Android client. This repository contains serv
 - Automated, bounded Paystack test-mode reconciliation for older pending deposits with retry backoff and duplicate-credit protection
 - Authenticated Nigerian bank directory and instant account-name resolution using Monnify sandbox only (lookup only; no transfers or beneficiary persistence)
 
-This is an integration foundation, not a production-ready financial service. Withdrawals, transfers, airtime, data, bills, KYC, admin operations and customer support are not implemented yet. Deposit reconciliation runs automatically in bounded batches in Paystack test mode only. No live funds should be accepted.
+This is an integration foundation, not a production-ready financial service. Withdrawals, transfers, airtime, data and bills remain separate workflows. Customer KYC document submission is supported for manual review; approval remains administrator-only. KYC documents are encrypted before database storage. Deposit reconciliation runs automatically in bounded batches in Paystack test mode only. No live funds should be accepted.
 
 ## Local setup
 1. Use Node.js 20 or newer and PostgreSQL.
-2. Copy `.env.example` to `.env` and set a private database URL, a random JWT secret (32+ characters), Paystack test credentials for deposits, and Monnify sandbox API credentials for bank verification.
+2. Copy `.env.example` to `.env` and set a private database URL, a random JWT secret (32+ characters), a dedicated base64-encoded 32-byte KYC_DOCUMENT_ENCRYPTION_KEY, Paystack test credentials for deposits, and Monnify sandbox API credentials for bank verification.
 3. Install dependencies with `npm install`.
 4. Run `npm run db:migrate`.
 5. Run `npm run dev`; health check: `GET /health`.
@@ -43,7 +43,7 @@ This is an integration foundation, not a production-ready financial service. Wit
 Amounts are integer kobo. Minimum funding amount is ₦100. API returns a checkout URL; the Android client should open it in a secure browser/custom tab and then ask the backend to verify the returned reference. Never credit based on the Android redirect alone.
 
 ## Deployment
-Set `DATABASE_URL`, `JWT_SECRET`, Paystack test credentials for deposits, and `MONNIFY_API_KEY` plus `MONNIFY_SECRET_KEY` for bank verification as secret environment variables on the backend service. Keep secrets server-side only. Do not provision paid infrastructure without explicit approval. For this implementation, use Monnify sandbox credentials (API key beginning `MK_TEST_`) and the fixed sandbox API host.
+Set `DATABASE_URL`, `JWT_SECRET`, `KYC_DOCUMENT_ENCRYPTION_KEY`, Paystack test credentials for deposits, and `MONNIFY_API_KEY` plus `MONNIFY_SECRET_KEY` for bank verification as secret environment variables on the backend service. Generate the KYC key with `openssl rand -base64 32`; keep it private and backed up. Never rotate or lose it without a planned document re-encryption process. KYC submissions fail closed until this key is configured. Keep secrets server-side only. Do not provision paid infrastructure without explicit approval. For this implementation, use Monnify sandbox credentials (API key beginning `MK_TEST_`) and the fixed sandbox API host.
 
 ## Bank account verification — Monnify sandbox
 - Both `GET /v1/banks` and `POST /v1/bank-accounts/resolve` use Monnify only. Paystack and Flutterwave are not called by these routes.
@@ -54,3 +54,9 @@ Set `DATABASE_URL`, `JWT_SECRET`, Paystack test credentials for deposits, and `M
 - Every new lookup performs a fresh provider lookup; no 24-hour verification cache is used. Account numbers are not logged or persisted. No beneficiary is created or saved.
 - This is an account-name lookup only. It does not create a transfer recipient, initiate a transfer, debit a wallet, or authorize a withdrawal.
 - Paystack remains in place only for the existing test-mode deposit and reconciliation flows; those flows are unchanged.
+
+## Customer KYC documents
+- `GET /v1/me/kyc` returns only the authenticated customer's submission statuses.
+- `POST /v1/me/kyc` accepts a raw PDF, JPEG, PNG or WebP document up to 5 MB and an `X-KYC-Document-Type` header (`national_id`, `passport`, `drivers_license` or `voters_card`).
+- `GET /v1/admin/kyc/:id/document` is administrator-only and returns the document as a private attachment; each access is audit logged.
+- File signatures are validated and documents are encrypted with AES-256-GCM before PostgreSQL storage. The encryption key is held only in hosting secrets. Customers remain pending until an administrator explicitly approves or rejects the submission. No automated identity decision is made.
