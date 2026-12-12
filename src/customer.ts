@@ -8,6 +8,7 @@ import { AuthRequest, requireAuth } from "./auth";
 import { detectProfilePhotoMime } from "./profilePhoto";
 import { detectKycDocumentMime, encryptKycDocument } from "./kycDocuments";
 import { isValidCustomerPassword } from "./customerSecurity";
+import { deriveAccountTier } from "./accountTier";
 
 const router = Router();
 router.get("/support", async (_req, res) => {
@@ -19,9 +20,16 @@ router.get("/support", async (_req, res) => {
 });
 router.use(requireAuth);
 router.get("/me/profile", async (req: AuthRequest, res) => {
-  const result = await pool.query("SELECT full_name,email,phone,address,avatar_url,avatar_updated_at,(avatar_data IS NOT NULL) AS has_profile_photo,role,account_status,created_at FROM users WHERE id=$1", [req.userId]);
+  const result = await pool.query(
+    "SELECT full_name,email,phone,address,avatar_url,avatar_updated_at,(avatar_data IS NOT NULL) AS has_profile_photo,role,account_status,created_at," +
+    "COALESCE((SELECT array_agg(document_type) FROM kyc_submissions WHERE user_id=users.id AND status='approved'),ARRAY[]::varchar[]) AS approved_document_types," +
+    "(SELECT status FROM kyc_submissions WHERE user_id=users.id ORDER BY submitted_at DESC LIMIT 1) AS latest_kyc_status " +
+    "FROM users WHERE id=$1", [req.userId]
+  );
   if (!result.rowCount) { res.status(404).json({ error: "Profile not found." }); return; }
-  res.json({ profile: result.rows[0] });
+  const { approved_document_types, ...profile } = result.rows[0];
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json({ profile: { ...profile, account_tier: deriveAccountTier(approved_document_types ?? []) } });
 });
 
 router.put("/me/profile/photo", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }), async (req: AuthRequest, res) => {
@@ -97,8 +105,8 @@ router.get("/me/kyc", async (req: AuthRequest, res) => {
   res.json({ submissions: result.rows });
 });
 router.post("/me/kyc", express.raw({ type: ["application/pdf", "image/jpeg", "image/png", "image/webp"], limit: "5mb" }), async (req: AuthRequest, res) => {
-  const documentType = z.enum(["national_id", "passport", "drivers_license", "voters_card"]).safeParse(req.header("x-kyc-document-type"));
-  if (!documentType.success) { res.status(400).json({ error: "Choose a valid identity document type." }); return; }
+  const documentType = z.enum(["national_id", "passport", "drivers_license", "voters_card", "proof_of_address"]).safeParse(req.header("x-kyc-document-type"));
+  if (!documentType.success) { res.status(400).json({ error: "Choose a valid identity or proof-of-address document type." }); return; }
   if (!Buffer.isBuffer(req.body)) { res.status(415).json({ error: "Upload a PDF, JPEG, PNG or WebP identity document." }); return; }
   const mimeType = detectKycDocumentMime(req.body);
   if (!mimeType) { res.status(400).json({ error: "The identity document is invalid or exceeds the 5 MB limit." }); return; }
@@ -118,7 +126,7 @@ router.post("/me/kyc", express.raw({ type: ["application/pdf", "image/jpeg", "im
     });
     if (!submission) { res.status(409).json({ error: "You already have a KYC submission awaiting review." }); return; }
     res.setHeader("Cache-Control", "private, no-store");
-    res.status(201).json({ submission, message: "Your identity document was received securely and is awaiting manual review. You are not verified yet." });
+    res.status(201).json({ submission, message: "Your document was received securely and is awaiting manual review. Your account tier changes only after approval." });
   } catch {
     res.status(503).json({ error: "Your KYC submission could not be saved. Please try again." });
   }
