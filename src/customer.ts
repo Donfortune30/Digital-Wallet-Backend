@@ -1,6 +1,7 @@
 import { Router } from "express";
 import express from "express";
 import bcrypt from "bcryptjs";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
@@ -60,14 +61,15 @@ router.delete("/me/profile/photo", async (req: AuthRequest, res) => {
 router.patch("/me/profile", async (req: AuthRequest, res) => {
   const parsed = z.object({
     fullName: z.string().trim().min(2).max(100),
+    email: z.string().trim().email().max(254).transform(value => value.toLowerCase()),
     phone: z.string().regex(/^0[789][01]\d{8}$/),
     address: z.string().trim().max(300).default(""),
     avatarUrl: z.string().url().max(1000).refine(value => value.startsWith("https://"), "Profile photo must use HTTPS.").nullable().optional()
   }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Check your name, phone number, address and secure photo URL." }); return; }
   try {
-    const result = await pool.query("UPDATE users SET full_name=$1,phone=$2,address=$3,avatar_url=COALESCE($4,avatar_url) WHERE id=$5 RETURNING full_name,email,phone,address,avatar_url",
-      [parsed.data.fullName, parsed.data.phone, parsed.data.address, parsed.data.avatarUrl ?? null, req.userId]);
+    const result = await pool.query("UPDATE users SET full_name=$1,email=$2,phone=$3,address=$4,avatar_url=COALESCE($5,avatar_url) WHERE id=$6 RETURNING full_name,email,phone,address,avatar_url",
+      [parsed.data.fullName, parsed.data.email, parsed.data.phone, parsed.data.address, parsed.data.avatarUrl ?? null, req.userId]);
     res.json({ profile: result.rows[0] });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") { res.status(409).json({ error: "That email address or phone number is already in use." }); return; }
