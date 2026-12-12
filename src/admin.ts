@@ -292,6 +292,15 @@ router.patch("/kyc/:id", async (req: AuthRequest, res) => {
         "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,$2,$3,$4,$5)",
         [req.userId, "kyc_" + parsed.data.status, updated.rows[0].user_id, parsed.data.reason, JSON.stringify({ submissionId: parsedId.data })]
       );
+      await client.query(
+        "INSERT INTO customer_notifications(user_id,event_key,category,title,message,reference) VALUES($1,$2,'kyc',$3,$4,$5) ON CONFLICT(user_id,event_key) DO NOTHING",
+        [updated.rows[0].user_id, "kyc:" + parsedId.data + ":" + parsed.data.status,
+          parsed.data.status === "approved" ? "Identity verification approved" : "Identity verification needs attention",
+          parsed.data.status === "approved"
+            ? "Your submitted document has been approved. Your account verification status has been updated."
+            : "Your submitted document was not approved. Reviewer feedback: " + parsed.data.reason,
+          parsedId.data]
+      );
       return true;
     });
     if (!outcome) { res.status(404).json({ error: "Pending KYC submission not found." }); return; }
