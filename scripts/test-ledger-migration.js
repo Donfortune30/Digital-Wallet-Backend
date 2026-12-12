@@ -26,6 +26,9 @@ async function main() {
     );
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/005_deposit_reconciliation.sql"), "utf8"));
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/006_customer_profile_photo.sql"), "utf8"));
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/007_secure_kyc_documents.sql"), "utf8"));
+    const kycColumns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='kyc_submissions' AND column_name IN ('document_ciphertext','document_nonce','document_auth_tag','document_mime_type','document_size_bytes')");
+    assert.equal(kycColumns.rowCount, 5, "encrypted KYC document storage columns must exist");
 
     const photoColumns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='users' AND column_name IN ('avatar_data','avatar_mime_type','avatar_updated_at')");
     assert.equal(photoColumns.rowCount, 3, "profile photo storage columns must exist");
@@ -80,7 +83,7 @@ async function main() {
     assert.ok(retryDefaults.rows[0].reconciliation_next_attempt_at, "existing payments receive a reconciliation schedule");
     const columns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='payments' AND column_name IN ('reconciliation_attempts','reconciliation_next_attempt_at','reconciliation_last_attempt_at','reconciliation_completed_at','reconciliation_last_result')");
     assert.equal(columns.rowCount, 5, "reconciliation retry and audit columns must exist");
-    console.log("Ledger, reconciliation and profile-photo migrations passed; wallet balances preserved.");
+    console.log("Ledger, reconciliation, profile-photo and encrypted KYC migrations passed; wallet balances preserved.");
   } finally {
     await pool.end();
   }

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
+import { decryptKycDocument } from "./kycDocuments";
 
 const router = Router();
 const adminOnly = (req: AuthRequest, res: Response, next: NextFunction): void => {
@@ -218,6 +219,30 @@ router.get("/transactions", async (req, res) => {
   ]);
   const total = count.rows[0].total;
   res.json({ transactions: result.rows, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
+});
+
+router.get("/kyc/:id/document", async (req: AuthRequest, res) => {
+  const parsedId = z.string().uuid().safeParse(req.params.id);
+  if (!parsedId.success) { res.status(404).json({ error: "KYC document not found." }); return; }
+  try {
+    const result = await pool.query(
+      "SELECT document_ciphertext,document_nonce,document_auth_tag,document_mime_type,user_id FROM kyc_submissions WHERE id=$1",
+      [parsedId.data]
+    );
+    const row = result.rows[0];
+    if (!row?.document_ciphertext || !row.document_nonce || !row.document_auth_tag) {
+      res.status(404).json({ error: "KYC document not found." }); return;
+    }
+    const document = decryptKycDocument(row.document_ciphertext, row.document_nonce, row.document_auth_tag);
+    const extension = ({ "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" } as Record<string, string>)[row.document_mime_type] ?? "bin";
+    await audit(req.userId!, "kyc_document_accessed", row.user_id, "Authorized administrator accessed a KYC document", { submissionId: parsedId.data });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", "attachment; filename=kyc-document." + extension);
+    res.type(row.document_mime_type).send(document);
+  } catch {
+    res.status(503).json({ error: "The KYC document could not be retrieved securely." });
+  }
 });
 
 router.get("/kyc", async (req, res) => {
