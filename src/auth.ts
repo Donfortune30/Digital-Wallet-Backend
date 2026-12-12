@@ -25,8 +25,8 @@ export async function createCustomerSession(userId: string, sessionVersion: numb
   const sessionId = crypto.randomUUID();
   const token = signToken(userId, sessionVersion, sessionId);
   await pool.query(
-    "INSERT INTO customer_sessions(id,user_id,device_name,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '12 hours')",
-    [sessionId, userId, deviceName.slice(0, 120)]
+    "INSERT INTO customer_sessions(id,user_id,device_name,session_version,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '12 hours')",
+    [sessionId, userId, deviceName.slice(0, 120), sessionVersion]
   );
   return token;
 }
