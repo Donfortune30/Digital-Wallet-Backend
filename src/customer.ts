@@ -81,7 +81,7 @@ router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res)
   const parsed = z.object({
     currentPassword: z.string().min(1).max(72),
     newPassword: z.string().min(10).max(72)
-      .refine(value => /[A-Za-z]/.test(value) && /\\d/.test(value), "Use letters and numbers in your new password.")
+      .refine(value => /[A-Za-z]/.test(value) && /\d/.test(value), "Use letters and numbers in your new password.")
   }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "New password must be at least 10 characters and contain letters and numbers." }); return; }
   if (parsed.data.currentPassword === parsed.data.newPassword) {
@@ -92,7 +92,8 @@ router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res)
     res.status(401).json({ error: "Current password is incorrect." }); return;
   }
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
-  await pool.query("UPDATE users SET password_hash=$1,session_version=session_version+1 WHERE id=$2", [passwordHash, req.userId]);
+  const updated = await pool.query("UPDATE users SET password_hash=$1,session_version=session_version+1 WHERE id=$2 AND password_hash=$3 RETURNING id", [passwordHash, req.userId, result.rows[0].password_hash]);
+  if (!updated.rowCount) { res.status(409).json({ error: "Your password was changed by another request. Sign in again and retry." }); return; }
   res.json({ success: true, sessionsRevoked: true, message: "Password updated. Sign in again with your new password." });
 });
 router.get("/me/kyc", async (req: AuthRequest, res) => {
