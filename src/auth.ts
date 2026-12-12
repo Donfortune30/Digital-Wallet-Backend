@@ -32,7 +32,7 @@ export async function createCustomerSession(userId: string, sessionVersion: numb
 }
 
 export function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
-  const token = req.header("authorization")?.replace(/^Bearer\\s+/i, "");
+  const token = req.header("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) { res.status(401).json({ error: "Authentication required." }); return; }
   try {
     const payload = jwt.verify(token, jwtSecret(), {
