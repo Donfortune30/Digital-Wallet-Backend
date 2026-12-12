@@ -9,7 +9,7 @@ const router = Router();
 const pinLimit = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
 
 export function isValidTransactionPin(value: string): boolean {
-  return /^\\d{6}$/.test(value);
+  return /^\d{6}$/.test(value);
 }
 
 export function nextTransactionPinFailure(failedAttempts: number): { failedAttempts: number; shouldLock: boolean } {
@@ -17,7 +17,7 @@ export function nextTransactionPinFailure(failedAttempts: number): { failedAttem
   return { failedAttempts: Math.min(next, 5), shouldLock: next >= 5 };
 }
 
-const pinSchema = z.string().regex(/^\\d{6}$/);
+const pinSchema = z.string().regex(/^\d{6}$/);
 
 router.use(requireAuth);
 
