@@ -24,13 +24,13 @@ router.use(requireAuth);
 
 router.get("/me/transaction-pin/status", async (req: AuthRequest, res) => {
   const result = await pool.query(
-    "SELECT transaction_pin_hash IS NOT NULL AS is_set, transaction_pin_locked_until FROM users WHERE id=$1",
+    "SELECT transaction_pin_hash IS NOT NULL AS is_set, transaction_pin_locked_until, transaction_pin_digits FROM users WHERE id=$1",
     [req.userId]
   );
   if (!result.rowCount) { res.status(404).json({ error: "Account not found." }); return; }
   const lockedUntil = result.rows[0].transaction_pin_locked_until as Date | null;
   res.setHeader("Cache-Control", "private, no-store");
-  res.json({ isSet: result.rows[0].is_set === true, isLocked: !!lockedUntil && lockedUntil.getTime() > Date.now() });
+  res.json({ isSet: result.rows[0].is_set === true, isLocked: !!lockedUntil && lockedUntil.getTime() > Date.now(), pinDigits: result.rows[0].transaction_pin_digits ?? (result.rows[0].is_set ? 6 : null) });
 });
 
 router.post("/me/transaction-pin", pinRecoveryLimit, async (req: AuthRequest, res) => {
@@ -43,7 +43,7 @@ router.post("/me/transaction-pin", pinRecoveryLimit, async (req: AuthRequest, re
   if (user.rows[0].transaction_pin_hash) { res.status(409).json({ error: "A transaction PIN already exists. Change or reset it instead." }); return; }
   const hash = await bcrypt.hash(parsed.data.pin, 12);
   const updated = await pool.query(
-    "UPDATE users SET transaction_pin_hash=$1,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2 AND transaction_pin_hash IS NULL RETURNING id",
+    "UPDATE users SET transaction_pin_hash=$1,transaction_pin_digits=4,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2 AND transaction_pin_hash IS NULL RETURNING id",
     [hash, req.userId]
   );
   if (!updated.rowCount) { res.status(409).json({ error: "A transaction PIN was set in another request. Refresh and try again." }); return; }
