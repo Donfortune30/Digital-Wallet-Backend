@@ -27,6 +27,15 @@ async function main() {
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/005_deposit_reconciliation.sql"), "utf8"));
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/006_customer_profile_photo.sql"), "utf8"));
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/007_secure_kyc_documents.sql"), "utf8"));
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/008_customer_beneficiaries.sql"), "utf8"));
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/009_customer_session_version.sql"), "utf8"));
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/010_customer_transaction_pin.sql"), "utf8"));
+    const securityColumns = await pool.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_name='users' AND column_name IN ('session_version','transaction_pin_hash','transaction_pin_failed_attempts','transaction_pin_locked_until')"
+    );
+    assert.equal(securityColumns.rowCount, 4, "session revocation and transaction PIN columns must exist");
+    const beneficiaryTable = await pool.query("SELECT to_regclass('public.customer_beneficiaries') AS table_name");
+    assert.ok(beneficiaryTable.rows[0].table_name, "saved beneficiary table must exist");
     const kycColumns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='kyc_submissions' AND column_name IN ('document_ciphertext','document_nonce','document_auth_tag','document_mime_type','document_size_bytes')");
     assert.equal(kycColumns.rowCount, 5, "encrypted KYC document storage columns must exist");
 
@@ -83,7 +92,7 @@ async function main() {
     assert.ok(retryDefaults.rows[0].reconciliation_next_attempt_at, "existing payments receive a reconciliation schedule");
     const columns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='payments' AND column_name IN ('reconciliation_attempts','reconciliation_next_attempt_at','reconciliation_last_attempt_at','reconciliation_completed_at','reconciliation_last_result')");
     assert.equal(columns.rowCount, 5, "reconciliation retry and audit columns must exist");
-    console.log("Ledger, reconciliation, profile-photo and encrypted KYC migrations passed; wallet balances preserved.");
+    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session-security and transaction PIN migrations passed; wallet balances preserved.");
   } finally {
     await pool.end();
   }

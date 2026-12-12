@@ -17,6 +17,7 @@ import adminVerificationRouter from "./adminVerification";
 import customerRouter from "./customer";
 import bankAccountsRouter from "./bankAccounts";
 import beneficiariesRouter from "./beneficiaries";
+import transactionPinRouter from "./transactionPin";
 
 const app = express();
 // Render terminates TLS and forwards requests through one trusted proxy.
@@ -135,6 +136,7 @@ app.post("/v1/payments/paystack/verify", requireAuth, async (req: AuthRequest, r
 
 app.use("/v1", bankAccountsRouter);
 app.use("/v1", beneficiariesRouter);
+app.use("/v1", transactionPinRouter);
 app.use("/v1", customerRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
