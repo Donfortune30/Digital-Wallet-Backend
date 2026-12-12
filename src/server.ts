@@ -137,6 +137,15 @@ app.use("/v1", customerRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status = typeof err === "object" && err !== null && "status" in err &&
+    typeof (err as { status?: unknown }).status === "number"
+    ? (err as { status: number }).status : 500;
+  if (status === 413) {
+    res.status(413).json({ error: "The uploaded profile photo exceeds the 2 MB limit." }); return;
+  }
+  if (status === 400) {
+    res.status(400).json({ error: "The uploaded request could not be read." }); return;
+  }
   console.error("Unhandled request error:", err instanceof Error ? err.message : "unknown");
   res.status(500).json({ error: "An unexpected error occurred." });
 });
