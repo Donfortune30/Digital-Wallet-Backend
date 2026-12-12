@@ -30,6 +30,20 @@ async function main() {
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/008_customer_beneficiaries.sql"), "utf8"));
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/009_customer_session_version.sql"), "utf8"));
     await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/010_customer_transaction_pin.sql"), "utf8"));
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/011_customer_device_sessions.sql"), "utf8"));
+    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/012_customer_notifications.sql"), "utf8"));
+    const notificationTable = await pool.query("SELECT to_regclass('public.customer_notifications') AS table_name");
+    assert.ok(notificationTable.rows[0].table_name, "customer notification table must exist");
+    await pool.query(
+      "INSERT INTO customer_notifications(user_id,event_key,category,title,message) VALUES($1,'migration-notification-test','account','Test alert','Test message') ON CONFLICT(user_id,event_key) DO NOTHING",
+      [existingUserId]
+    );
+    await pool.query(
+      "INSERT INTO customer_notifications(user_id,event_key,category,title,message) VALUES($1,'migration-notification-test','account','Duplicate alert','Duplicate message') ON CONFLICT(user_id,event_key) DO NOTHING",
+      [existingUserId]
+    );
+    const notificationCount = await pool.query("SELECT COUNT(*)::int AS count FROM customer_notifications WHERE user_id=$1 AND event_key='migration-notification-test'", [existingUserId]);
+    assert.equal(notificationCount.rows[0].count, 1, "notification event keys must prevent duplicate alerts");
     const securityColumns = await pool.query(
       "SELECT column_name FROM information_schema.columns WHERE table_name='users' AND column_name IN ('session_version','transaction_pin_hash','transaction_pin_failed_attempts','transaction_pin_locked_until')"
     );
@@ -92,7 +106,7 @@ async function main() {
     assert.ok(retryDefaults.rows[0].reconciliation_next_attempt_at, "existing payments receive a reconciliation schedule");
     const columns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='payments' AND column_name IN ('reconciliation_attempts','reconciliation_next_attempt_at','reconciliation_last_attempt_at','reconciliation_completed_at','reconciliation_last_result')");
     assert.equal(columns.rowCount, 5, "reconciliation retry and audit columns must exist");
-    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session-security and transaction PIN migrations passed; wallet balances preserved.");
+    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session, transaction PIN and customer notification migrations passed; wallet balances preserved.");
   } finally {
     await pool.end();
   }
