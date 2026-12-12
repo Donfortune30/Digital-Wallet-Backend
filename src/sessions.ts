@@ -11,9 +11,9 @@ router.use(rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, 
 
 router.get("/me/sessions", async (req: AuthRequest, res) => {
   const result = await pool.query(
-    `SELECT id,device_name,created_at,last_active_at,expires_at
-     FROM customer_sessions
-     WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>NOW()
+    `SELECT s.id,s.device_name,s.created_at,s.last_active_at,s.expires_at
+     FROM customer_sessions s JOIN users u ON u.id=s.user_id
+     WHERE s.user_id=$1 AND s.session_version=u.session_version AND s.revoked_at IS NULL AND s.expires_at>NOW()
      ORDER BY last_active_at DESC,created_at DESC`,
     [req.userId]
   );
@@ -22,6 +22,15 @@ router.get("/me/sessions", async (req: AuthRequest, res) => {
     lastActiveAt: row.last_active_at, expiresAt: row.expires_at,
     isCurrent: row.id === req.sessionId
   })) });
+});
+
+router.post("/me/sessions/current/revoke", async (req: AuthRequest, res) => {
+  const result = await pool.query(
+    "UPDATE customer_sessions SET revoked_at=NOW() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING id",
+    [req.sessionId, req.userId]
+  );
+  if (!result.rowCount) { res.status(404).json({ error: "Current device session was not found." }); return; }
+  res.json({ success: true, revoked: true });
 });
 
 router.delete("/me/sessions/:sessionId", async (req: AuthRequest, res) => {
