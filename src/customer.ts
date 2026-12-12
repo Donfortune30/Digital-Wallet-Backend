@@ -70,19 +70,28 @@ router.patch("/me/profile", async (req: AuthRequest, res) => {
       [parsed.data.fullName, parsed.data.phone, parsed.data.address, parsed.data.avatarUrl ?? null, req.userId]);
     res.json({ profile: result.rows[0] });
   } catch (error) {
-    if ((error as { code?: string }).code === "23505") { res.status(409).json({ error: "That phone number is already in use." }); return; }
+    if ((error as { code?: string }).code === "23505") { res.status(409).json({ error: "That email address or phone number is already in use." }); return; }
     res.status(500).json({ error: "Profile could not be updated." });
   }
 });
-router.post("/me/password", async (req: AuthRequest, res) => {
-  const parsed = z.object({ currentPassword: z.string().min(1).max(72), newPassword: z.string().min(10).max(72) }).safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "New password must contain at least 10 characters." }); return; }
+const passwordChangeLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
+router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res) => {
+  const parsed = z.object({
+    currentPassword: z.string().min(1).max(72),
+    newPassword: z.string().min(10).max(72)
+      .refine(value => /[A-Za-z]/.test(value) && /\\d/.test(value), "Use letters and numbers in your new password.")
+  }).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "New password must be at least 10 characters and contain letters and numbers." }); return; }
+  if (parsed.data.currentPassword === parsed.data.newPassword) {
+    res.status(400).json({ error: "Choose a new password different from your current password." }); return;
+  }
   const result = await pool.query("SELECT password_hash FROM users WHERE id=$1", [req.userId]);
   if (!result.rowCount || !(await bcrypt.compare(parsed.data.currentPassword, result.rows[0].password_hash))) {
     res.status(401).json({ error: "Current password is incorrect." }); return;
   }
-  await pool.query("UPDATE users SET password_hash=$1 WHERE id=$2", [await bcrypt.hash(parsed.data.newPassword, 12), req.userId]);
-  res.json({ success: true, message: "Password updated successfully." });
+  const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+  await pool.query("UPDATE users SET password_hash=$1,session_version=session_version+1 WHERE id=$2", [passwordHash, req.userId]);
+  res.json({ success: true, sessionsRevoked: true, message: "Password updated. Sign in again with your new password." });
 });
 router.get("/me/kyc", async (req: AuthRequest, res) => {
   const result = await pool.query("SELECT id,document_type,status,submitted_at,reviewed_at,review_note FROM kyc_submissions WHERE user_id=$1 ORDER BY submitted_at DESC LIMIT 10", [req.userId]);
