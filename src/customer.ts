@@ -10,6 +10,7 @@ import { detectProfilePhotoMime } from "./profilePhoto";
 import { detectKycDocumentMime, encryptKycDocument } from "./kycDocuments";
 import { isValidCustomerPassword } from "./customerSecurity";
 import { deriveAccountTier } from "./accountTier";
+import { getVerifiedProfileLocks } from "./customerProfile";
 
 const router = Router();
 router.get("/support", async (_req, res) => {
@@ -74,12 +75,39 @@ router.patch("/me/profile", async (req: AuthRequest, res) => {
     address: z.string().trim().max(300).default("")
   }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter a valid name and address. Login email and phone require a separate verification process to change." }); return; }
-  const result = await pool.query(
-    "UPDATE users SET full_name=$1,address=$2 WHERE id=$3 RETURNING full_name,email,phone,address",
-    [parsed.data.fullName, parsed.data.address, req.userId]
-  );
-  if (!result.rowCount) { res.status(404).json({ error: "Profile not found." }); return; }
-  res.json({ profile: result.rows[0] });
+  const update = await inTransaction(async client => {
+    const current = await client.query(
+      "SELECT full_name,address FROM users WHERE id=$1 FOR UPDATE", [req.userId]
+    );
+    if (!current.rowCount) return { kind: "missing" as const };
+    const approvals = await client.query(
+      "SELECT document_type,status FROM kyc_submissions WHERE user_id=$1 FOR UPDATE",
+      [req.userId]
+    );
+    const locks = getVerifiedProfileLocks(approvals.rows
+      .filter(row => row.status === "approved")
+      .map(row => String(row.document_type)));
+    if (locks.fullName && parsed.data.fullName !== current.rows[0].full_name) {
+      return { kind: "verified-name" as const };
+    }
+    if (locks.address && parsed.data.address !== (current.rows[0].address ?? "")) {
+      return { kind: "verified-address" as const };
+    }
+    const result = await client.query(
+      "UPDATE users SET full_name=$1,address=$2 WHERE id=$3 RETURNING full_name,email,phone,address",
+      [parsed.data.fullName, parsed.data.address, req.userId]
+    );
+    return { kind: "updated" as const, profile: result.rows[0] };
+  });
+  if (update.kind === "missing") { res.status(404).json({ error: "Profile not found." }); return; }
+  if (update.kind === "verified-name") {
+    res.status(409).json({ error: "Your name is locked because your identity has been verified. Contact support to request a verified identity correction." }); return;
+  }
+  if (update.kind === "verified-address") {
+    res.status(409).json({ error: "Your address is locked because your proof of address has been approved. Contact support to request a verified address correction." }); return;
+  }
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json({ profile: update.profile });
 });
 const passwordChangeLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
 router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res) => {
