@@ -67,6 +67,7 @@ async function verifyAndUpdatePin(userId: string, pin: string): Promise<"valid" 
     const next = nextTransactionPinFailure(Number(row.transaction_pin_failed_attempts));
     if (next.shouldLock) {
       await client.query("UPDATE users SET transaction_pin_failed_attempts=0,transaction_pin_locked_until=NOW()+INTERVAL '15 minutes' WHERE id=$1", [userId]);
+      return "locked";
     } else {
       await client.query("UPDATE users SET transaction_pin_failed_attempts=$1 WHERE id=$2", [next.failedAttempts, userId]);
     }
@@ -106,6 +107,7 @@ router.put("/me/transaction-pin", pinLimit, async (req: AuthRequest, res) => {
       const next = nextTransactionPinFailure(Number(row.transaction_pin_failed_attempts));
       if (next.shouldLock) {
         await client.query("UPDATE users SET transaction_pin_failed_attempts=0,transaction_pin_locked_until=NOW()+INTERVAL '15 minutes' WHERE id=$1", [req.userId]);
+        return "locked" as const;
       } else {
         await client.query("UPDATE users SET transaction_pin_failed_attempts=$1 WHERE id=$2", [next.failedAttempts, req.userId]);
       }
@@ -122,9 +124,13 @@ router.put("/me/transaction-pin", pinLimit, async (req: AuthRequest, res) => {
 router.post("/me/transaction-pin/reset", pinLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ currentPassword: z.string().min(1).max(72), newPin: pinSchema }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your account password and a valid new six-digit transaction PIN." }); return; }
-  const user = await pool.query("SELECT password_hash FROM users WHERE id=$1", [req.userId]);
+  const user = await pool.query("SELECT password_hash,transaction_pin_hash FROM users WHERE id=$1", [req.userId]);
   if (!user.rowCount || !(await bcrypt.compare(parsed.data.currentPassword, user.rows[0].password_hash))) {
     res.status(401).json({ error: "Your account password is incorrect." }); return;
+  }
+  if (user.rows[0].transaction_pin_hash &&
+      await bcrypt.compare(parsed.data.newPin, user.rows[0].transaction_pin_hash)) {
+    res.status(400).json({ error: "Choose a transaction PIN different from your previous PIN." }); return;
   }
   const hash = await bcrypt.hash(parsed.data.newPin, 12);
   await pool.query(
