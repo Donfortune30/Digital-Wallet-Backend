@@ -7,6 +7,7 @@ import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
 import { detectProfilePhotoMime } from "./profilePhoto";
 import { detectKycDocumentMime, encryptKycDocument } from "./kycDocuments";
+import { isValidCustomerPassword } from "./customerSecurity";
 
 const router = Router();
 router.get("/support", async (_req, res) => {
@@ -76,9 +77,9 @@ router.post("/me/password", passwordChangeLimiter, async (req: AuthRequest, res)
   const parsed = z.object({
     currentPassword: z.string().min(1).max(72),
     newPassword: z.string().min(10).max(72)
-      .refine(value => /[A-Za-z]/.test(value) && /\d/.test(value), "Use letters and numbers in your new password.")
+      .refine(isValidCustomerPassword, "Use 10 to 72 characters, letters and numbers, within bcrypt’s 72-byte limit.")
   }).safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "New password must be at least 10 characters and contain letters and numbers." }); return; }
+  if (!parsed.success) { res.status(400).json({ error: "New password must be 10 to 72 characters, contain letters and numbers, and fit the secure password limit." }); return; }
   if (parsed.data.currentPassword === parsed.data.newPassword) {
     res.status(400).json({ error: "Choose a new password different from your current password." }); return;
   }
