@@ -115,7 +115,7 @@ router.put("/me/transaction-pin", pinAttemptLimit, async (req: AuthRequest, res)
       return "invalid" as const;
     }
     const hash = await bcrypt.hash(parsed.data.newPin, 12);
-    await client.query("UPDATE users SET transaction_pin_hash=$1,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2", [hash, req.userId]);
+    await client.query("UPDATE users SET transaction_pin_hash=$1,transaction_pin_digits=4,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2", [hash, req.userId]);
     return "valid" as const;
   });
   if (outcome !== "valid") { sendPinFailure(res, outcome); return; }
@@ -135,7 +135,7 @@ router.post("/me/transaction-pin/reset", pinRecoveryLimit, async (req: AuthReque
   }
   const hash = await bcrypt.hash(parsed.data.newPin, 12);
   await pool.query(
-    "UPDATE users SET transaction_pin_hash=$1,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2",
+    "UPDATE users SET transaction_pin_hash=$1,transaction_pin_digits=4,transaction_pin_failed_attempts=0,transaction_pin_locked_until=NULL WHERE id=$2",
     [hash, req.userId]
   );
   res.json({ success: true, isSet: true });
