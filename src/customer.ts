@@ -132,6 +132,10 @@ router.post("/me/kyc", express.raw({ type: ["application/pdf", "image/jpeg", "im
         "INSERT INTO kyc_submissions(user_id,document_type,document_reference,document_ciphertext,document_nonce,document_auth_tag,document_mime_type,document_size_bytes) VALUES($1,$2,'',$3,$4,$5,$6,$7) RETURNING id,document_type,status,submitted_at",
         [req.userId, documentType.data, encrypted.ciphertext, encrypted.nonce, encrypted.authTag, encrypted.mimeType, encrypted.sizeBytes]
       );
+      await client.query(
+        "INSERT INTO customer_notifications(user_id,event_key,category,title,message,reference) VALUES($1,$2,'kyc','Verification document received','Your document was received securely and is awaiting manual review.',$3) ON CONFLICT(user_id,event_key) DO NOTHING",
+        [req.userId, "kyc:" + result.rows[0].id + ":submitted", result.rows[0].id]
+      );
       return result.rows[0];
     });
     if (!submission) { res.status(409).json({ error: "You already have a KYC submission awaiting review." }); return; }
