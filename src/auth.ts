@@ -4,6 +4,10 @@ import { pool } from "./db";
 
 export interface AuthRequest extends Request { userId?: string; }
 
+export function sessionVersionMatches(tokenVersion: unknown, storedVersion: unknown): boolean {
+  return Number(tokenVersion ?? 0) === Number(storedVersion ?? 0);
+}
+
 export function signToken(userId: string, sessionVersion = 0): string {
   const secret = process.env.JWT_SECRET;
   if (!secret || secret.length < 32) throw new Error("JWT_SECRET must be at least 32 characters.");
@@ -24,7 +28,7 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
       if (!result.rowCount || result.rows[0].account_status !== "active") {
         res.status(403).json({ error: "This account is suspended or unavailable." }); return;
       }
-      if (Number(payload.ver ?? 0) !== Number(result.rows[0].session_version ?? 0)) {
+      if (!sessionVersionMatches(payload.ver, result.rows[0].session_version)) {
         res.status(401).json({ error: "Your session has been revoked. Please sign in again." }); return;
       }
       next();
