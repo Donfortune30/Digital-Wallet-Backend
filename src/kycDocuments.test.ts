@@ -25,7 +25,7 @@ test("encrypts and decrypts with authenticated AES-256-GCM", () => {
   assert.equal(encrypted.ciphertext.equals(source), false);
   assert.equal(decryptKycDocument(encrypted.ciphertext, encrypted.nonce, encrypted.authTag).equals(source), true);
   const tampered = Buffer.from(encrypted.ciphertext);
-  tampered[0] ^= 1;
+  tampered[0] = (tampered[0] ?? 0) ^ 1;
   assert.throws(() => decryptKycDocument(tampered, encrypted.nonce, encrypted.authTag));
 });
 
