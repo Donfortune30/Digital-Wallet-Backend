@@ -20,6 +20,7 @@ import beneficiariesRouter from "./beneficiaries";
 import transactionPinRouter from "./transactionPin";
 import sessionsRouter from "./sessions";
 import notificationsRouter from "./notifications";
+import billPaymentsRouter from "./billPayments";
 
 const app = express();
 // Render terminates TLS and forwards requests through one trusted proxy.
@@ -144,6 +145,7 @@ app.use("/v1", beneficiariesRouter);
 app.use("/v1", transactionPinRouter);
 app.use("/v1", sessionsRouter);
 app.use("/v1", notificationsRouter);
+app.use("/v1", billPaymentsRouter);
 app.use("/v1", customerRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
