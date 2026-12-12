@@ -7,7 +7,7 @@ async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : undefined });
   try {
-    for (const file of ["001_initial.sql", "002_admin_portal.sql", "003_admin_email_verification.sql", "004_double_entry_ledger.sql", "005_deposit_reconciliation.sql", "006_customer_profile_photo.sql", "007_secure_kyc_documents.sql"]) {
+    for (const file of ["001_initial.sql", "002_admin_portal.sql", "003_admin_email_verification.sql", "004_double_entry_ledger.sql", "005_deposit_reconciliation.sql", "006_customer_profile_photo.sql", "007_secure_kyc_documents.sql", "008_customer_beneficiaries.sql"]) {
       const sql = fs.readFileSync(path.join(__dirname, "../migrations", file), "utf8");
       await pool.query(sql);
       console.log("Applied " + file);
