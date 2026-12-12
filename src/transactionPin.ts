@@ -6,7 +6,8 @@ import { AuthRequest, requireAuth } from "./auth";
 import { inTransaction, pool } from "./db";
 
 const router = Router();
-const pinLimit = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
+const pinAttemptLimit = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
+const pinRecoveryLimit = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
 
 export function isValidTransactionPin(value: string): boolean {
   return /^\d{6}$/.test(value);
@@ -32,7 +33,7 @@ router.get("/me/transaction-pin/status", async (req: AuthRequest, res) => {
   res.json({ isSet: result.rows[0].is_set === true, isLocked: !!lockedUntil && lockedUntil.getTime() > Date.now() });
 });
 
-router.post("/me/transaction-pin", pinLimit, async (req: AuthRequest, res) => {
+router.post("/me/transaction-pin", pinRecoveryLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ currentPassword: z.string().min(1).max(72), pin: pinSchema }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your account password and a valid six-digit transaction PIN." }); return; }
   const user = await pool.query("SELECT password_hash,transaction_pin_hash FROM users WHERE id=$1", [req.userId]);
@@ -81,7 +82,7 @@ function sendPinFailure(res: import("express").Response, result: "invalid" | "lo
   res.status(401).json({ error: "Incorrect transaction PIN." });
 }
 
-router.post("/me/transaction-pin/verify", pinLimit, async (req: AuthRequest, res) => {
+router.post("/me/transaction-pin/verify", pinAttemptLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ pin: pinSchema }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your six-digit transaction PIN." }); return; }
   const outcome = await verifyAndUpdatePin(req.userId!, parsed.data.pin);
@@ -90,7 +91,7 @@ router.post("/me/transaction-pin/verify", pinLimit, async (req: AuthRequest, res
   res.json({ verified: true });
 });
 
-router.put("/me/transaction-pin", pinLimit, async (req: AuthRequest, res) => {
+router.put("/me/transaction-pin", pinAttemptLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ currentPin: pinSchema, newPin: pinSchema }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your current and new six-digit transaction PINs." }); return; }
   if (parsed.data.currentPin === parsed.data.newPin) { res.status(400).json({ error: "Choose a different transaction PIN." }); return; }
@@ -121,7 +122,7 @@ router.put("/me/transaction-pin", pinLimit, async (req: AuthRequest, res) => {
   res.json({ success: true, isSet: true });
 });
 
-router.post("/me/transaction-pin/reset", pinLimit, async (req: AuthRequest, res) => {
+router.post("/me/transaction-pin/reset", pinRecoveryLimit, async (req: AuthRequest, res) => {
   const parsed = z.object({ currentPassword: z.string().min(1).max(72), newPin: pinSchema }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your account password and a valid new six-digit transaction PIN." }); return; }
   const user = await pool.query("SELECT password_hash,transaction_pin_hash FROM users WHERE id=$1", [req.userId]);
