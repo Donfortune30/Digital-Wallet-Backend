@@ -8,6 +8,7 @@ import { BillPaymentState, assertBillPaymentTransition } from "./billPaymentLife
 import { fingerprintCustomerReference } from "./billPaymentLifecycle";
 import { createHash } from "node:crypto";
 import { extractMonnifyValidationReference } from "./billPaymentIntents";
+import { catalogueCode, catalogueName, classifyBillService, extractCatalogueItems } from "./billServiceCatalog";
 
 export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
@@ -67,7 +68,10 @@ router.get("/bill-payments/readiness", (_req, res) => {
 router.get("/bill-payments/categories", async (_req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   try {
-    const categories = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]).filter(item =>
+      classifyBillService(catalogueCode(item, "category"), catalogueName(item, "category")) !== null
+    );
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), categories });
   } catch {
     res.status(502).json({ error: "Monnify biller catalogue is temporarily unavailable." });
@@ -75,10 +79,16 @@ router.get("/bill-payments/categories", async (_req, res) => {
 });
 
 router.get("/bill-payments/billers", async (req, res) => {
-  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80).optional(), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid biller search." }); return; }
-  const query = buildBillersQuery(parsed.data.categoryCode, parsed.data.page, parsed.data.size);
+  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Choose a supported bill-payment service." }); return; }
   try {
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]);
+    const category = categories.find(item => catalogueCode(item, "category") === parsed.data.categoryCode);
+    if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
+      res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
+    }
+    const query = buildBillersQuery(parsed.data.categoryCode, parsed.data.page, parsed.data.size);
     const billers = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + query);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), billers });
@@ -88,10 +98,21 @@ router.get("/bill-payments/billers", async (req, res) => {
 });
 
 router.get("/bill-payments/products", async (req, res) => {
-  const parsed = z.object({ billerCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
-  if (!parsed.success) { res.status(400).json({ error: "A valid biller code is required." }); return; }
-  const query = buildBillProductsQuery(parsed.data.billerCode, parsed.data.page, parsed.data.size);
+  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80), billerCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Choose a provider within a supported service." }); return; }
   try {
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]);
+    const category = categories.find(item => catalogueCode(item, "category") === parsed.data.categoryCode);
+    if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
+      res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
+    }
+    const billersPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + buildBillersQuery(parsed.data.categoryCode, 0, 100));
+    const billers = extractCatalogueItems(billersPayload, ["billers"]);
+    if (!billers.some(item => catalogueCode(item, "biller") === parsed.data.billerCode)) {
+      res.status(400).json({ error: "This provider does not belong to the selected service." }); return;
+    }
+    const query = buildBillProductsQuery(parsed.data.billerCode, parsed.data.page, parsed.data.size);
     const products = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + query);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), products });
@@ -101,27 +122,45 @@ router.get("/bill-payments/products", async (req, res) => {
 });
 
 router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) => {
-  const parsed = z.object({ productCode: z.string().trim().min(1).max(100), customerId: z.string().trim().min(3).max(80) }).safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Enter a valid product and customer identifier." }); return; }
+  const parsed = z.object({
+    categoryCode: z.string().trim().min(1).max(80),
+    billerCode: z.string().trim().min(1).max(80),
+    productCode: z.string().trim().min(1).max(100),
+    customerId: z.string().trim().min(3).max(80)
+  }).strict().safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Choose a valid service, provider, product and customer reference." }); return; }
   try {
-    const validation = await monnifyBillsPost<unknown>("/v1/vas/bills-payment/validate-customer", parsed.data);
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]);
+    const category = categories.find(item => catalogueCode(item, "category") === parsed.data.categoryCode);
+    if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
+      res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
+    }
+    const billersPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + buildBillersQuery(parsed.data.categoryCode, 0, 100));
+    const billers = extractCatalogueItems(billersPayload, ["billers"]);
+    if (!billers.some(item => catalogueCode(item, "biller") === parsed.data.billerCode)) {
+      res.status(400).json({ error: "This provider does not belong to the selected service." }); return;
+    }
+    const productsPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + buildBillProductsQuery(parsed.data.billerCode, 0, 100));
+    const products = extractCatalogueItems(productsPayload, ["products"]);
+    if (!products.some(item => catalogueCode(item, "product") === parsed.data.productCode)) {
+      res.status(400).json({ error: "This product does not belong to the selected provider and service." }); return;
+    }
+    const validation = await monnifyBillsPost<unknown>("/v1/vas/bills-payment/validate-customer", {
+      productCode: parsed.data.productCode, customerId: parsed.data.customerId
+    });
     const validationReference = extractMonnifyValidationReference(validation);
     let validationId: string | null = null;
     if (validationReference && req.userId) {
       const saved = await pool.query(
-        "INSERT INTO bill_payment_customer_validations(user_id,product_code,customer_reference_hash,validation_reference) VALUES($1,$2,$3,$4) RETURNING id",
-        [req.userId, parsed.data.productCode, fingerprintCustomerReference(parsed.data.customerId), validationReference]
+        "INSERT INTO bill_payment_customer_validations(user_id,category_code,biller_code,product_code,customer_reference_hash,validation_reference) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+        [req.userId, parsed.data.categoryCode, parsed.data.billerCode, parsed.data.productCode,
+          fingerprintCustomerReference(parsed.data.customerId), validationReference]
       );
       validationId = saved.rows[0].id as string;
     }
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({
-      provider: "monnify",
-      environment: getMonnifyBillsEnvironment(),
-      validation,
-      validationId,
-      intentAvailable: validationId !== null
-    });
+    res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), validation, validationId, intentAvailable: validationId !== null });
   } catch {
     res.status(502).json({ error: "Customer validation is temporarily unavailable. Check the details and try again." });
   }
@@ -131,6 +170,8 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
   if (!req.userId) { res.status(401).json({ error: "Sign in to prepare a bill-payment transaction." }); return; }
   const parsed = z.object({
     validationId: z.string().uuid(),
+    categoryCode: z.string().trim().min(1).max(80),
+    billerCode: z.string().trim().min(1).max(80),
     productCode: z.string().trim().min(1).max(100),
     amountKobo: z.number().int().min(1).max(5_000_000_000),
     idempotencyKey: z.string().uuid()
@@ -145,13 +186,15 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
         [req.userId + ":" + parsed.data.idempotencyKey]
       );
       const lockedValidation = await client.query(
-        "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
+        "SELECT category_code,biller_code,product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
         "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2 FOR UPDATE",
         [parsed.data.validationId, req.userId]
       );
       if (!lockedValidation.rowCount) throw new Error("BILL_PAYMENT_VALIDATION_NOT_FOUND");
       const validation = lockedValidation.rows[0];
       const requestFingerprint = createHash("sha256").update(JSON.stringify({
+        categoryCode: parsed.data.categoryCode,
+        billerCode: parsed.data.billerCode,
         productCode: parsed.data.productCode,
         amountKobo: parsed.data.amountKobo,
         validationId: parsed.data.validationId,
@@ -168,16 +211,18 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
         return { id: prior.id as string, status: prior.status as string, reused: true };
       }
       if (validation.consumed_by_transaction_id ||
+          validation.category_code !== parsed.data.categoryCode ||
+          validation.biller_code !== parsed.data.billerCode ||
           validation.product_code !== parsed.data.productCode ||
           new Date(validation.expires_at).getTime() <= Date.now()) {
         throw new Error("BILL_PAYMENT_VALIDATION_UNAVAILABLE");
       }
       const inserted = await client.query(
-        "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,provider,environment,product_code,customer_reference_hash,amount_kobo,status,validation_reference) " +
-        "VALUES($1,$2,$3,'monnify',$4,$5,$6,$7,'validated',$8) RETURNING id,status",
+        "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,provider,environment,category_code,biller_code,product_code,customer_reference_hash,amount_kobo,status,validation_reference) " +
+        "VALUES($1,$2,$3,'monnify',$4,$5,$6,$7,$8,$9,'validated',$10) RETURNING id,status",
         [req.userId, parsed.data.idempotencyKey, requestFingerprint, getMonnifyBillsEnvironment(),
-          parsed.data.productCode, validation.customer_reference_hash, parsed.data.amountKobo,
-          validation.validation_reference]
+          parsed.data.categoryCode, parsed.data.billerCode, parsed.data.productCode,
+          validation.customer_reference_hash, parsed.data.amountKobo, validation.validation_reference]
       );
       const transaction = inserted.rows[0];
       await client.query(
