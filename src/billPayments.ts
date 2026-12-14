@@ -15,7 +15,7 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
   const monnifyCredentialsPresent = Boolean(env.MONNIFY_API_KEY && env.MONNIFY_SECRET_KEY);
   // Bills Payment is a separately activated Monnify product. Credentials alone
   // do not prove activation, and the financial-partner production gate remains closed.
-  const providerActivationConfirmed = true; // Monnify confirmed Bills Payment activation by email on 14 Dec 2026.
+  const providerActivationConfirmed = env.MONNIFY_BILLS_PAYMENT_ACTIVATED === "true";
   const financialPartnerApproved = false;
   const liveVendingEnabled = false;
   const blockers = [
@@ -33,7 +33,9 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
     financialPartnerApproved,
     liveVendingEnabled,
     blockers,
-    nextStep: "Test the sandbox catalogue and customer validation; live vending remains disabled pending licensed partner and ledger certification.",
+    nextStep: providerActivationConfirmed
+      ? "Test the sandbox catalogue and customer validation; live vending remains disabled pending licensed partner and ledger certification."
+      : "Monnify activation was confirmed by email; verify sandbox credentials and configure the activation flag before testing.",
     status: "preparation",
     message: "Bill payments are being prepared. Live purchases are not yet available."
   };
