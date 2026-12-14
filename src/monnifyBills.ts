@@ -18,12 +18,29 @@ export function getMonnifyBillsEnvironment(env: NodeJS.ProcessEnv = process.env)
   return value;
 }
 
+function resolveCredentials(env: NodeJS.ProcessEnv): { apiKey: string; secret: string } {
+  const hasDedicated = Boolean(env.MONNIFY_BILLS_API_KEY || env.MONNIFY_BILLS_SECRET_KEY);
+  if (hasDedicated) {
+    return { apiKey: env.MONNIFY_BILLS_API_KEY ?? "", secret: env.MONNIFY_BILLS_SECRET_KEY ?? "" };
+  }
+  // Existing Monnify credentials are explicitly sandbox-only in the account
+  // enquiry client. Reuse them only for sandbox catalogue/validation testing.
+  if (getMonnifyBillsEnvironment(env) === "SANDBOX") {
+    return { apiKey: env.MONNIFY_API_KEY ?? "", secret: env.MONNIFY_SECRET_KEY ?? "" };
+  }
+  return { apiKey: "", secret: "" };
+}
+
+export function hasMonnifyBillsCredentials(env: NodeJS.ProcessEnv = process.env): boolean {
+  const environment = getMonnifyBillsEnvironment(env);
+  const { apiKey, secret } = resolveCredentials(env);
+  return Boolean(apiKey && secret) && (environment === "LIVE" ? !apiKey.startsWith("MK_TEST_") : apiKey.startsWith("MK_TEST_"));
+}
+
 function config(): MonnifyConfig {
   const environment = getMonnifyBillsEnvironment();
-  const apiKey = process.env.MONNIFY_BILLS_API_KEY ?? "";
-  const secret = process.env.MONNIFY_BILLS_SECRET_KEY ?? "";
-  const invalidKey = environment === "LIVE" ? apiKey.startsWith("MK_TEST_") : !apiKey.startsWith("MK_TEST_");
-  if (invalidKey || !secret) {
+  const { apiKey, secret } = resolveCredentials(process.env);
+  if (!hasMonnifyBillsCredentials(process.env)) {
     throw new Error(environment === "LIVE"
       ? "MONNIFY_LIVE_BILLS_CREDENTIALS_NOT_CONFIGURED"
       : "MONNIFY_SANDBOX_BILLS_CREDENTIALS_NOT_CONFIGURED");

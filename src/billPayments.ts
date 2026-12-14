@@ -3,7 +3,7 @@ import { AuthRequest, requireAuth } from "./auth";
 import { pool, inTransaction } from "./db";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
-import { monnifyBillsGet, monnifyBillsPost, monnifyBillsRequery, getMonnifyBillsEnvironment } from "./monnifyBills";
+import { monnifyBillsGet, monnifyBillsPost, monnifyBillsRequery, getMonnifyBillsEnvironment, hasMonnifyBillsCredentials } from "./monnifyBills";
 import { BillPaymentState, assertBillPaymentTransition } from "./billPaymentLifecycle";
 
 export const BILL_PAYMENT_CATEGORIES = [
@@ -14,7 +14,7 @@ export const BILL_PAYMENT_CATEGORIES = [
 ] as const;
 
 export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
-  const monnifyCredentialsPresent = Boolean(env.MONNIFY_BILLS_API_KEY && env.MONNIFY_BILLS_SECRET_KEY);
+  const monnifyCredentialsPresent = hasMonnifyBillsCredentials(env);
   const providerActivationConfirmed = env.MONNIFY_BILLS_PAYMENT_ACTIVATED === "true";
   const financialPartnerApproved = false;
   const liveVendingEnabled = false;
@@ -34,8 +34,8 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
     liveVendingEnabled,
     blockers,
     nextStep: providerActivationConfirmed
-      ? "Verify the dedicated Bills Payment credentials and test catalogue and customer validation; live vending remains disabled pending partner and ledger certification."
-      : "Monnify activation was confirmed by email; configure the activation flag and verify dedicated Bills Payment credentials.",
+      ? "Verify the Bills Payment credentials and test catalogue and customer validation; live vending remains disabled pending partner and ledger certification."
+      : "Monnify activation was confirmed by email; configure the activation flag and verify Bills Payment credentials.",
     status: "preparation",
     message: "Bill payments are being prepared. Live purchases are not yet available."
   };
@@ -99,7 +99,6 @@ router.post("/bill-payments/validate-customer", async (req, res) => {
   }
 });
 
-// Requery is read-only: it can confirm an existing provider reference, never vend again.
 router.post("/bill-payments/transactions/:transactionId/requery", async (req: AuthRequest, res) => {
   const parsed = z.string().uuid().safeParse(req.params.transactionId);
   if (!parsed.success || !req.userId) { res.status(400).json({ error: "Invalid transaction reference." }); return; }
@@ -147,5 +146,5 @@ router.post("/bill-payments/transactions/:transactionId/requery", async (req: Au
   }
 });
 
-// Deliberately no quote, debit, or vend endpoint until partner and ledger certification.
+// No vend endpoint is exposed until partner and ledger certification.
 export default router;
