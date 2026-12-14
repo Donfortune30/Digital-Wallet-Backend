@@ -138,26 +138,28 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
   if (!parsed.success) { res.status(400).json({ error: "Invalid bill-payment transaction details." }); return; }
 
   try {
-    const validation = await pool.query(
-      "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
-      "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2",
-      [parsed.data.validationId, req.userId]
-    );
-    if (!validation.rowCount) { res.status(404).json({ error: "Customer validation was not found. Verify the customer again." }); return; }
-    const record = validation.rows[0];
-    if (record.product_code !== parsed.data.productCode || new Date(record.expires_at).getTime() <= Date.now()) {
-      res.status(409).json({ error: "Customer validation has expired or does not match this product. Verify the customer again." }); return;
-    }
-    const requestFingerprint = createHash("sha256").update(JSON.stringify({
-      productCode: parsed.data.productCode,
-      amountKobo: parsed.data.amountKobo,
-      validationId: parsed.data.validationId,
-      customerReferenceHash: record.customer_reference_hash
-    })).digest("hex");
-
     const result = await inTransaction(async client => {
+      // Serialize retries with the same user-scoped idempotency key, including first-use races.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+        [req.userId + ":" + parsed.data.idempotencyKey]
+      );
+      const lockedValidation = await client.query(
+        "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
+        "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2 FOR UPDATE",
+        [parsed.data.validationId, req.userId]
+      );
+      if (!lockedValidation.rowCount) throw new Error("BILL_PAYMENT_VALIDATION_NOT_FOUND");
+      const validation = lockedValidation.rows[0];
+      const requestFingerprint = createHash("sha256").update(JSON.stringify({
+        productCode: parsed.data.productCode,
+        amountKobo: parsed.data.amountKobo,
+        validationId: parsed.data.validationId,
+        customerReferenceHash: validation.customer_reference_hash
+      })).digest("hex");
+
       const existing = await client.query(
-        "SELECT id,status,product_code,amount_kobo,request_fingerprint FROM bill_payment_transactions WHERE user_id=$1 AND idempotency_key=$2 FOR UPDATE",
+        "SELECT id,status,request_fingerprint FROM bill_payment_transactions WHERE user_id=$1 AND idempotency_key=$2",
         [req.userId, parsed.data.idempotencyKey]
       );
       if (existing.rowCount) {
@@ -165,24 +167,17 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
         if (prior.request_fingerprint !== requestFingerprint) throw new Error("BILL_PAYMENT_IDEMPOTENCY_CONFLICT");
         return { id: prior.id as string, status: prior.status as string, reused: true };
       }
-      const lockedValidation = await client.query(
-        "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
-        "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2 FOR UPDATE",
-        [parsed.data.validationId, req.userId]
-      );
-      if (!lockedValidation.rowCount) throw new Error("BILL_PAYMENT_VALIDATION_NOT_FOUND");
-      const currentValidation = lockedValidation.rows[0];
-      if (currentValidation.consumed_by_transaction_id ||
-          currentValidation.product_code !== parsed.data.productCode ||
-          new Date(currentValidation.expires_at).getTime() <= Date.now()) {
+      if (validation.consumed_by_transaction_id ||
+          validation.product_code !== parsed.data.productCode ||
+          new Date(validation.expires_at).getTime() <= Date.now()) {
         throw new Error("BILL_PAYMENT_VALIDATION_UNAVAILABLE");
       }
       const inserted = await client.query(
         "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,provider,environment,product_code,customer_reference_hash,amount_kobo,status,validation_reference) " +
         "VALUES($1,$2,$3,'monnify',$4,$5,$6,$7,'validated',$8) RETURNING id,status",
         [req.userId, parsed.data.idempotencyKey, requestFingerprint, getMonnifyBillsEnvironment(),
-          parsed.data.productCode, currentValidation.customer_reference_hash, parsed.data.amountKobo,
-          currentValidation.validation_reference]
+          parsed.data.productCode, validation.customer_reference_hash, parsed.data.amountKobo,
+          validation.validation_reference]
       );
       const transaction = inserted.rows[0];
       await client.query(
