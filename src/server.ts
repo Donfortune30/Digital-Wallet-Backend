@@ -21,6 +21,7 @@ import transactionPinRouter from "./transactionPin";
 import sessionsRouter from "./sessions";
 import notificationsRouter from "./notifications";
 import billPaymentsRouter from "./billPayments";
+import publicSupportRouter from "./publicSupport";
 
 const app = express();
 // Render terminates TLS and forwards requests through one trusted proxy.
@@ -55,6 +56,7 @@ app.use(express.json({ limit: "1mb" }));
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "digital-wallet-api" }));
 app.use("/v1/admin/email-verification", adminVerificationRouter);
 app.use("/v1/admin", adminRouter);
+app.use("/v1/support", publicSupportRouter);
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
