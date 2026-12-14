@@ -34,6 +34,13 @@ test("partial dedicated credentials do not mix with account-enquiry credentials"
   }), false);
 });
 
+test("live mode requires both dedicated production key and secret", () => {
+  assert.equal(hasMonnifyBillsCredentials({
+    MONNIFY_BILLS_ENV: "LIVE",
+    MONNIFY_BILLS_SECRET_KEY: "live-secret"
+  }), false);
+});
+
 test("read-only catalogue client blocks vend, requery and path traversal", async () => {
   await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/vend"), /MONNIFY_BILLS_ROUTE_NOT_ALLOWED/);
   await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/requery"), /MONNIFY_BILLS_ROUTE_NOT_ALLOWED/);
