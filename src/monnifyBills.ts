@@ -19,16 +19,15 @@ export function getMonnifyBillsEnvironment(env: NodeJS.ProcessEnv = process.env)
 }
 
 function resolveCredentials(env: NodeJS.ProcessEnv): { apiKey: string; secret: string } {
-  const hasDedicated = Boolean(env.MONNIFY_BILLS_API_KEY || env.MONNIFY_BILLS_SECRET_KEY);
-  if (hasDedicated) {
-    return { apiKey: env.MONNIFY_BILLS_API_KEY ?? "", secret: env.MONNIFY_BILLS_SECRET_KEY ?? "" };
-  }
-  // Existing Monnify credentials are explicitly sandbox-only in the account
-  // enquiry client. Reuse them only for sandbox catalogue/validation testing.
-  if (getMonnifyBillsEnvironment(env) === "SANDBOX") {
-    return { apiKey: env.MONNIFY_API_KEY ?? "", secret: env.MONNIFY_SECRET_KEY ?? "" };
-  }
-  return { apiKey: "", secret: "" };
+  // Monnify uses the merchant's standard account API key and secret for Bills
+  // Payment as well. Keep the legacy dedicated pair only as a migration fallback.
+  const standardKey = env.MONNIFY_API_KEY ?? "";
+  const standardSecret = env.MONNIFY_SECRET_KEY ?? "";
+  if (standardKey && standardSecret) return { apiKey: standardKey, secret: standardSecret };
+  return {
+    apiKey: env.MONNIFY_BILLS_API_KEY ?? "",
+    secret: env.MONNIFY_BILLS_SECRET_KEY ?? ""
+  };
 }
 
 export function hasMonnifyBillsCredentials(env: NodeJS.ProcessEnv = process.env): boolean {
