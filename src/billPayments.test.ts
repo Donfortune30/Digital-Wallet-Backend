@@ -6,9 +6,9 @@ test("bill payment catalogue includes airtime, data, electricity, TV and educati
   assert.deepEqual(BILL_PAYMENT_CATEGORIES.map(item => item.id), ["airtime", "data", "electricity", "tv", "education"]);
 });
 
-test("Monnify biller and product queries use documented camelCase parameter names", () => {
-  assert.equal(buildBillersQuery("ELECTRICITY", 0, 50), "page=0&size=50&categoryCode=ELECTRICITY");
-  assert.equal(buildBillProductsQuery("IKEDC", 0, 50), "billerCode=IKEDC&page=0&size=50");
+test("Monnify biller and product queries use Monnify API snake_case parameter names", () => {
+  assert.equal(buildBillersQuery("ELECTRICITY", 0, 50), "page=0&size=50&category_code=ELECTRICITY");
+  assert.equal(buildBillProductsQuery("IKEDC", 0, 50), "biller_code=IKEDC&page=0&size=50");
   assert.equal(buildBillersQuery(undefined, 2, 25), "page=2&size=25");
 });
 
