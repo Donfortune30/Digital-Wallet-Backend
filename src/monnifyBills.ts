@@ -46,7 +46,7 @@ async function accessToken(): Promise<string> {
 }
 
 export async function monnifyBillsGet<T>(path: string): Promise<T> {
-  if (!path.startsWith("/v1/vas/bills-payment/") || path.includes("..")) {
+  if (!path.startsWith("/v1/vas/bills-payment/") || path.includes("..") || path.includes("/vend") || path.includes("/requery") || path.includes("/validate-customer")) {
     throw new Error("MONNIFY_BILLS_ROUTE_NOT_ALLOWED");
   }
   const bearer = await accessToken();
