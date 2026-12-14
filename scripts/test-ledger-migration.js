@@ -6,11 +6,10 @@ const { Pool } = require("pg");
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required for disposable migration tests");
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const migrationDirectory = path.join(__dirname, "../migrations");
+  const apply = async file => pool.query(fs.readFileSync(path.join(migrationDirectory, file), "utf8"));
   try {
-    const migrationDirectory = path.join(__dirname, "../migrations");
-    for (const file of fs.readdirSync(migrationDirectory).filter(file => /^\d{3}_[a-z0-9_]+\.sql$/i.test(file)).sort()) {
-      await pool.query(fs.readFileSync(path.join(migrationDirectory, file), "utf8"));
-    }
+    for (const file of ["001_initial.sql", "002_admin_portal.sql", "003_admin_email_verification.sql"]) await apply(file);
 
     const existing = await pool.query(
       "INSERT INTO users(full_name,email,phone,password_hash) VALUES($1,$2,$3,$4) RETURNING id",
@@ -19,7 +18,7 @@ async function main() {
     const existingUserId = existing.rows[0].id;
     await pool.query("INSERT INTO wallets(user_id,balance_kobo) VALUES($1,$2)", [existingUserId, 987654]);
 
-    await pool.query(fs.readFileSync(path.join(migrationDirectory, "004_double_entry_ledger.sql"), "utf8"));
+    await apply("004_double_entry_ledger.sql");
     await pool.query(
       "INSERT INTO payments(reference,user_id,amount_kobo,currency,status) VALUES($1,$2,10000,'NGN','pending')",
       ["migration-pending-test", existingUserId]
@@ -27,10 +26,7 @@ async function main() {
     for (const file of ["005_deposit_reconciliation.sql", "006_customer_profile_photo.sql", "007_secure_kyc_documents.sql",
       "008_customer_beneficiaries.sql", "009_customer_session_version.sql", "010_customer_transaction_pin.sql",
       "011_customer_device_sessions.sql", "012_customer_notifications.sql", "013_transaction_pin_length.sql",
-      "014_customer_notification_delete.sql", "015_bill_payment_lifecycle.sql"]) {
-      // Migrations are already applied above; these calls intentionally verify idempotency.
-      await pool.query(fs.readFileSync(path.join(migrationDirectory, file), "utf8"));
-    }
+      "014_customer_notification_delete.sql", "015_bill_payment_lifecycle.sql"]) await apply(file);
 
     const notificationTable = await pool.query("SELECT to_regclass('public.customer_notifications') AS table_name");
     assert.ok(notificationTable.rows[0].table_name, "customer notification table must exist");
