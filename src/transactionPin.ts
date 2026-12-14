@@ -30,7 +30,7 @@ router.get("/me/transaction-pin/status", async (req: AuthRequest, res) => {
   if (!result.rowCount) { res.status(404).json({ error: "Account not found." }); return; }
   const lockedUntil = result.rows[0].transaction_pin_locked_until as Date | null;
   res.setHeader("Cache-Control", "private, no-store");
-  res.json({ isSet: result.rows[0].is_set === true, isLocked: !!lockedUntil && lockedUntil.getTime() > Date.now(), pinDigits: result.rows[0].transaction_pin_digits ?? (result.rows[0].is_set ? 6 : null) });
+  res.json({ isSet: result.rows[0].is_set === true, isLocked: !!lockedUntil && lockedUntil.getTime() > Date.now(), pinDigits: result.rows[0].is_set ? 4 : null });
 });
 
 router.post("/me/transaction-pin", pinRecoveryLimit, async (req: AuthRequest, res) => {
