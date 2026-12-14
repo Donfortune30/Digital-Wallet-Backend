@@ -1,5 +1,8 @@
 import { Router } from "express";
 import { requireAuth } from "./auth";
+import { z } from "zod";
+import rateLimit from "express-rate-limit";
+import { monnifyBillsGet, monnifyBillsPost } from "./monnifyBills";
 
 export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
@@ -31,8 +34,8 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
     liveVendingEnabled,
     blockers,
     nextStep: providerActivationConfirmed
-      ? "Review the merchant-specific Monnify Bills Payment API documentation and credentials."
-      : "Await written confirmation that Monnify Bills Payment is enabled for this merchant account.",
+      ? "Test the sandbox catalogue and customer validation; live vending remains disabled pending licensed partner and ledger certification."
+      : "Monnify activation was confirmed by email; verify sandbox credentials and configure the activation flag before testing.",
     status: "preparation",
     message: "Bill payments are being prepared. Live purchases are not yet available."
   };
@@ -40,15 +43,60 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
 
 const router = Router();
 router.use(requireAuth);
+router.use("/bill-payments", rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }));
 
 router.get("/bill-payments/readiness", (_req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   res.json(billPaymentReadiness());
 });
 
-router.get("/bill-payments/categories", (_req, res) => {
+router.get("/bill-payments/categories", async (_req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
-  res.json({ categories: BILL_PAYMENT_CATEGORIES });
+  try {
+    const categories = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    res.json({ provider: "monnify_sandbox", categories });
+  } catch {
+    res.status(502).json({ error: "Monnify biller catalogue is temporarily unavailable." });
+  }
+});
+
+router.get("/bill-payments/billers", async (req, res) => {
+  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80).optional(), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid biller search." }); return; }
+  const query = new URLSearchParams({ page: String(parsed.data.page), size: String(parsed.data.size) });
+  if (parsed.data.categoryCode) query.set("category_code", parsed.data.categoryCode);
+  try {
+    const billers = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + query.toString());
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ provider: "monnify_sandbox", billers });
+  } catch {
+    res.status(502).json({ error: "Monnify biller catalogue is temporarily unavailable." });
+  }
+});
+
+router.get("/bill-payments/products", async (req, res) => {
+  const parsed = z.object({ billerCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "A valid biller code is required." }); return; }
+  const query = new URLSearchParams({ biller_code: parsed.data.billerCode, page: String(parsed.data.page), size: String(parsed.data.size) });
+  try {
+    const products = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + query.toString());
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ provider: "monnify_sandbox", products });
+  } catch {
+    res.status(502).json({ error: "Monnify products are temporarily unavailable." });
+  }
+});
+
+router.post("/bill-payments/validate-customer", async (req, res) => {
+  const parsed = z.object({ productCode: z.string().trim().min(1).max(100), customerId: z.string().trim().min(3).max(80) }).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Enter a valid product and customer identifier." }); return; }
+  try {
+    const validation = await monnifyBillsPost<unknown>("/v1/vas/bills-payment/validate-customer", parsed.data);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ provider: "monnify_sandbox", validation });
+  } catch {
+    res.status(502).json({ error: "Customer validation is temporarily unavailable. Check the details and try again." });
+  }
 });
 
 // Deliberately no quote, debit, or vend endpoint until provider activation,
