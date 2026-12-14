@@ -1,30 +1,38 @@
 # MARKPAY bill-payments readiness
 
 ## Scope
-The customer bill-payments area is planned for airtime/VTU, mobile data, electricity/token purchases, and TV subscriptions. Monnify is the intended primary aggregator; BuyPower may be evaluated as a backup after the primary integration is understood.
+The customer bill-payments area is planned for airtime/VTU, mobile data, electricity/token purchases, and TV subscriptions. Monnify is the intended primary aggregator; BuyPower may be evaluated as a backup.
 
-## Current backend foundation
-- Authenticated readiness endpoint: `GET /v1/bill-payments/readiness`.
-- Authenticated category endpoint: `GET /v1/bill-payments/categories`.
-- The readiness response reports missing activation/production gates without exposing credential values.
-- Categories are product navigation only; no biller, package, meter, smartcard, or customer validation result is fabricated.
-- There is intentionally no quote, wallet debit, vend, or success endpoint in this phase.
+## Provider API verification
+The Monnify-maintained Node.js SDK confirms the API sequence and paths:
+- GET `/api/v1/vas/bills-payment/biller-categories`
+- GET `/api/v1/vas/bills-payment/billers`
+- GET `/api/v1/vas/bills-payment/biller-products`
+- POST `/api/v1/vas/bills-payment/validate-customer`
+- POST `/api/v1/vas/bills-payment/vend`
+- GET `/api/v1/vas/bills-payment/requery?reference=...`
+
+The current backend supports read-only catalogue discovery and customer validation. It deliberately does not expose vend or requery yet. Provider API paths and request semantics are checked against the Monnify-maintained SDK, not guessed.
+
+## Environment configuration
+- `MONNIFY_BILLS_ENV=SANDBOX` (default) uses `https://sandbox.monnify.com/api` and requires an `MK_TEST_` API key.
+- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and requires an `MK_PROD_` API key.
+- Both environments use `MONNIFY_API_KEY` and `MONNIFY_SECRET_KEY`; credentials must remain in Render environment variables and must never be committed or placed in Android.
+- Switching the read-only API environment does not activate bill vending or move customer funds.
 
 ## Activation and production gates
-Monnify Bills Payment is separately enabled per merchant. Existing Monnify bank-account verification credentials do not prove Bills Payment activation. Set `MONNIFY_BILLS_PAYMENT_ACTIVATED=true` only after Monnify confirms activation in writing. This flag reports readiness only; it does not enable vending or catalogue access.
+Monnify confirmed by email that Bills Payment is enabled on the merchant account. That confirmation is recorded as provider activation, but live API credentials and a successful live authentication/catalogue check have not yet been verified. Existing Monnify account-name verification credentials do not prove Bills Payment credentials are configured.
 
-After written activation, obtain and review the merchant-specific Bills Payment API documentation and production requirements. Implement the documented sequence only after confirming the exact request paths, authentication, request/response schemas, validation-reference rules, and requery behavior. Do not guess provider endpoints or accept a generic success response as proof of a completed bill payment.
+Live vending remains disabled until:
+1. Live API credentials are configured and live authentication, catalogue and customer validation are verified.
+2. A licensed financial partner and approved custody/settlement model are confirmed.
+3. Wallet debit, provider vend, per-customer idempotency, signed callback/requery, refund/reversal, reconciliation and audit controls are implemented and tested end-to-end.
+4. Product pricing, fees, limits, customer disclosures and table-format receipts are approved.
 
-Live vending remains hard-disabled in this code until all of the following are completed:
-1. Monnify confirms Bills Payment activation and supplies the applicable production documentation and credentials.
-2. A licensed financial partner and approved custody/settlement model are in place.
-3. Wallet debit, provider vend, idempotency, signed callback/requery, refund/reversal, reconciliation, and audit controls are implemented and tested end-to-end.
-4. Product pricing, fees, limits, customer disclosures, and receipts are approved.
-
-## Security requirements for the next implementation phase
+## Security and transaction requirements
 - Never put Monnify secrets in Android or source control.
-- Validate account/meter/smartcard details with the provider before showing a final confirmation.
+- Validate meter/smartcard/phone details before showing a final confirmation.
 - Require the server-side four-digit transaction PIN for every purchase.
 - Enforce per-user idempotency and prevent duplicate wallet debits.
 - Do not mark pending/unknown provider responses successful; reconcile by provider reference without initiating a second vend.
-- Store immutable transaction events and issue table-format receipts only from authoritative backend records.
+- Store immutable transaction events and issue receipts only from authoritative backend records.
