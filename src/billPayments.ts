@@ -30,6 +30,10 @@ export function buildBillProductsQuery(billerCode: string, page: number, size: n
 
 export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
   const monnifyCredentialsPresent = hasMonnifyBillsCredentials(env);
+  const environment = getMonnifyBillsEnvironment(env);
+  const hasDedicatedBillsCredentials = Boolean(env.MONNIFY_BILLS_API_KEY && env.MONNIFY_BILLS_SECRET_KEY);
+  const credentialsSource = hasDedicatedBillsCredentials ? "dedicated_bills"
+    : environment === "SANDBOX" && Boolean(env.MONNIFY_API_KEY && env.MONNIFY_SECRET_KEY) ? "sandbox_fallback" : "missing";
   const providerActivationConfirmed = env.MONNIFY_BILLS_PAYMENT_ACTIVATED === "true";
   const financialPartnerApproved = false;
   const liveVendingEnabled = false;
@@ -40,7 +44,11 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
   ];
   return {
     provider: "monnify",
-    environment: getMonnifyBillsEnvironment(env),
+    environment,
+    credentialsSource,
+    configurationNotice: credentialsSource === "sandbox_fallback"
+      ? "Sandbox credentials are in use. Merchant live activation does not enable sandbox Bills Payment."
+      : credentialsSource === "missing" ? "Bills Payment credentials are not configured for the selected environment." : null,
     categories: BILL_PAYMENT_CATEGORIES,
     catalogueAvailable: false,
     providerCredentialsPresent: monnifyCredentialsPresent,
@@ -81,6 +89,7 @@ router.get("/bill-payments/categories", async (_req, res) => {
 router.get("/bill-payments/billers", async (req, res) => {
   const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
   if (!parsed.success) { res.status(400).json({ error: "Choose a supported bill-payment service." }); return; }
+  let validationStage = "category_catalogue";
   try {
     const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
     const categories = extractCatalogueItems(catalogue, ["categories"]);
@@ -107,6 +116,7 @@ router.get("/bill-payments/products", async (req, res) => {
     if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
       res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
     }
+    validationStage = "biller_catalogue";
     const billersPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + buildBillersQuery(parsed.data.categoryCode, 0, 100));
     const billers = extractCatalogueItems(billersPayload, ["billers"]);
     if (!billers.some(item => catalogueCode(item, "biller") === parsed.data.billerCode)) {
@@ -141,17 +151,20 @@ router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) =>
     if (!billers.some(item => catalogueCode(item, "biller") === parsed.data.billerCode)) {
       res.status(400).json({ error: "This provider does not belong to the selected service." }); return;
     }
+    validationStage = "product_catalogue";
     const productsPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + buildBillProductsQuery(parsed.data.billerCode, 0, 100));
     const products = extractCatalogueItems(productsPayload, ["products"]);
     if (!products.some(item => catalogueCode(item, "product") === parsed.data.productCode)) {
       res.status(400).json({ error: "This product does not belong to the selected provider and service." }); return;
     }
+    validationStage = "provider_customer_validation";
     const validation = await monnifyBillsPost<unknown>("/v1/vas/bills-payment/validate-customer", {
       productCode: parsed.data.productCode, customerId: parsed.data.customerId
     });
     const validationReference = extractMonnifyValidationReference(validation);
     let validationId: string | null = null;
     if (validationReference && req.userId) {
+      validationStage = "persist_validation";
       const saved = await pool.query(
         "INSERT INTO bill_payment_customer_validations(user_id,category_code,biller_code,product_code,customer_reference_hash,validation_reference) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
         [req.userId, parsed.data.categoryCode, parsed.data.billerCode, parsed.data.productCode,
@@ -161,8 +174,13 @@ router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) =>
     }
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), validation, validationId, intentAvailable: validationId !== null });
-  } catch {
-    res.status(502).json({ error: "Customer validation is temporarily unavailable. Check the details and try again." });
+  } catch (error) {
+    const rawCode = error instanceof Error ? error.message : "unknown";
+    const errorCode = /^[A-Z0-9_:-]{1,100}$/.test(rawCode) ? rawCode : "UNCLASSIFIED_ERROR";
+    let environment = "unknown";
+    try { environment = getMonnifyBillsEnvironment(); } catch { /* invalid environment is reported as unknown */ }
+    console.warn("Bill customer validation failed", { stage: validationStage, environment, errorCode });
+    res.status(502).json({ error: "Customer validation could not be completed. Check the service configuration or try again shortly." });
   }
 });
 
