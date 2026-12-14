@@ -16,7 +16,7 @@ The current backend supports read-only catalogue discovery and customer validati
 
 ## Environment configuration
 - `MONNIFY_BILLS_ENV=SANDBOX` (default) uses `https://sandbox.monnify.com/api` and requires an `MK_TEST_` API key.
-- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and requires an `MK_PROD_` API key.
+- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and requires a non-sandbox API key (the client rejects `MK_TEST_` keys in Live mode).
 - Both environments use `MONNIFY_API_KEY` and `MONNIFY_SECRET_KEY`; credentials must remain in Render environment variables and must never be committed or placed in Android.
 - Switching the read-only API environment does not activate bill vending or move customer funds.
 
