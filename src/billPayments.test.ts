@@ -52,17 +52,17 @@ test("readiness identifies sandbox credential fallback without exposing credenti
     MONNIFY_BILLS_PAYMENT_ACTIVATED: "true"
   });
   assert.equal(readiness.credentialsSource, "standard_account");
-  assert.match(String(readiness.configurationNotice), /Standard Monnify account credentials are configured/);
+  assert.equal(readiness.configurationNotice, null);
   assert.equal(JSON.stringify(readiness).includes("secret-value"), false);
 });
 
-test("readiness prefers dedicated Bills Payment credentials", () => {
+test("readiness reports legacy Bills credentials only as a fallback", () => {
   const readiness = billPaymentReadiness({
     MONNIFY_BILLS_ENV: "LIVE",
     MONNIFY_BILLS_API_KEY: "live-key-placeholder",
     MONNIFY_BILLS_SECRET_KEY: "live-secret-placeholder",
     MONNIFY_BILLS_PAYMENT_ACTIVATED: "true"
   });
-  assert.equal(readiness.credentialsSource, "standard_account");
+  assert.equal(readiness.credentialsSource, "legacy_bills_fallback");
   assert.equal(readiness.configurationNotice, null);
 });
