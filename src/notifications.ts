@@ -14,15 +14,31 @@ router.get("/me/notifications", async (req: AuthRequest, res) => {
   try {
     const [items, unread] = await Promise.all([
       pool.query(
-        "SELECT id,category,title,message,reference,created_at,read_at FROM customer_notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2",
+        "SELECT id,category,title,message,reference,created_at,read_at FROM customer_notifications WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT $2",
         [req.userId, parsed.data.limit]
       ),
-      pool.query("SELECT COUNT(*)::int AS count FROM customer_notifications WHERE user_id=$1 AND read_at IS NULL", [req.userId])
+      pool.query("SELECT COUNT(*)::int AS count FROM customer_notifications WHERE user_id=$1 AND read_at IS NULL AND deleted_at IS NULL", [req.userId])
     ]);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ notifications: items.rows, unreadCount: unread.rows[0].count });
   } catch {
     res.status(503).json({ error: "Notifications are temporarily unavailable." });
+  }
+});
+
+
+router.delete("/me/notifications/:id", mutationLimit, async (req: AuthRequest, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) { res.status(404).json({ error: "Notification not found." }); return; }
+  try {
+    const result = await pool.query(
+      "UPDATE customer_notifications SET deleted_at=NOW() WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL RETURNING id",
+      [id.data, req.userId]
+    );
+    if (!result.rowCount) { res.status(404).json({ error: "Notification not found." }); return; }
+    res.json({ success: true });
+  } catch {
+    res.status(503).json({ error: "Notification could not be deleted." });
   }
 });
 
