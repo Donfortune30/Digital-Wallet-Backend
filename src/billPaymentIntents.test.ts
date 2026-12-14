@@ -12,3 +12,11 @@ test("does not accept empty, oversized, or absent validation references", () => 
   assert.equal(extractMonnifyValidationReference({ validationReference: "x".repeat(129) }), null);
   assert.equal(extractMonnifyValidationReference({ customerName: "Test User" }), null);
 });
+
+test("Monnify validation reference is required only when vendInstruction explicitly requires it", async () => {
+  const { monnifyRequiresValidationReference } = await import("./billPaymentIntents");
+  assert.equal(monnifyRequiresValidationReference({ vendInstruction: { requireValidationRef: true } }), true);
+  assert.equal(monnifyRequiresValidationReference({ vendInstruction: { requireValidationRef: false } }), false);
+  assert.equal(monnifyRequiresValidationReference({ responseBody: { vendInstruction: { requireValidationRef: true } } }), true);
+  assert.equal(monnifyRequiresValidationReference({}), false);
+});
