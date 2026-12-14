@@ -15,6 +15,12 @@ test("bill payment live vending remains disabled even when credentials and activ
   assert.equal(readiness.providerActivationConfirmed, true);
   assert.equal(readiness.financialPartnerApproved, false);
   assert.equal(readiness.liveVendingEnabled, false);
+  assert.equal(readiness.catalogueAvailable, false);
+  assert.deepEqual(readiness.blockers, [
+    "licensed_financial_partner_approval",
+    "end_to_end_provider_and_ledger_certification"
+  ]);
+  assert.match(readiness.nextStep, /merchant-specific Monnify Bills Payment API documentation/);
   assert.equal(readiness.status, "preparation");
 });
 
@@ -26,4 +32,13 @@ test("credentials alone do not imply Bills Payment activation", () => {
   assert.equal(readiness.providerCredentialsPresent, true);
   assert.equal(readiness.providerActivationConfirmed, false);
   assert.equal(readiness.liveVendingEnabled, false);
+  assert.ok(readiness.blockers.includes("monnify_bills_activation_confirmation"));
+  assert.match(readiness.nextStep, /Await written confirmation/);
+});
+
+test("missing credentials and activation are reported without exposing secret values", () => {
+  const readiness = billPaymentReadiness({});
+  assert.equal(readiness.providerCredentialsPresent, false);
+  assert.equal(readiness.providerActivationConfirmed, false);
+  assert.equal(JSON.stringify(readiness).includes("test-secret"), false);
 });
