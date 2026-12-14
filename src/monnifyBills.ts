@@ -87,7 +87,9 @@ async function authenticatedRequest<T>(path: string, method: "GET" | "POST", pay
   let body: MonnifyEnvelope<T>;
   try { body = await response.json() as typeof body; } catch { throw new Error("MONNIFY_BILLS_PROVIDER_FAILED"); }
   if (!response.ok || body.requestSuccessful !== true || body.responseCode !== "0" || body.responseBody === undefined) {
-    throw new Error("MONNIFY_BILLS_PROVIDER_FAILED");
+    const safeCode = typeof body.responseCode === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.responseCode)
+      ? body.responseCode : "NO_CODE";
+    throw new Error(`MONNIFY_BILLS_PROVIDER_REJECTED_${response.status}_${safeCode}`);
   }
   return body.responseBody;
 }
