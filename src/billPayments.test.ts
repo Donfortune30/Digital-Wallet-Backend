@@ -1,9 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BILL_PAYMENT_CATEGORIES, billPaymentReadiness } from "./billPayments";
+import { BILL_PAYMENT_CATEGORIES, billPaymentReadiness, buildBillersQuery, buildBillProductsQuery } from "./billPayments";
 
-test("bill payment catalogue contains all four requested service groups", () => {
-  assert.deepEqual(BILL_PAYMENT_CATEGORIES.map(item => item.id), ["airtime", "data", "electricity", "tv"]);
+test("bill payment catalogue includes airtime, data, electricity, TV and education e-pins", () => {
+  assert.deepEqual(BILL_PAYMENT_CATEGORIES.map(item => item.id), ["airtime", "data", "electricity", "tv", "education"]);
+});
+
+test("Monnify biller and product queries use Monnify API snake_case parameter names", () => {
+  assert.equal(buildBillersQuery("ELECTRICITY", 0, 50), "page=0&size=50&category_code=ELECTRICITY");
+  assert.equal(buildBillProductsQuery("IKEDC", 0, 50), "biller_code=IKEDC&page=0&size=50");
+  assert.equal(buildBillersQuery(undefined, 2, 25), "page=2&size=25");
 });
 
 test("readiness uses existing sandbox credentials only in sandbox mode", () => {
