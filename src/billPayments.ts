@@ -170,6 +170,8 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
   if (!req.userId) { res.status(401).json({ error: "Sign in to prepare a bill-payment transaction." }); return; }
   const parsed = z.object({
     validationId: z.string().uuid(),
+    categoryCode: z.string().trim().min(1).max(80),
+    billerCode: z.string().trim().min(1).max(80),
     productCode: z.string().trim().min(1).max(100),
     amountKobo: z.number().int().min(1).max(5_000_000_000),
     idempotencyKey: z.string().uuid()
@@ -184,13 +186,15 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
         [req.userId + ":" + parsed.data.idempotencyKey]
       );
       const lockedValidation = await client.query(
-        "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
+        "SELECT category_code,biller_code,product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
         "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2 FOR UPDATE",
         [parsed.data.validationId, req.userId]
       );
       if (!lockedValidation.rowCount) throw new Error("BILL_PAYMENT_VALIDATION_NOT_FOUND");
       const validation = lockedValidation.rows[0];
       const requestFingerprint = createHash("sha256").update(JSON.stringify({
+        categoryCode: parsed.data.categoryCode,
+        billerCode: parsed.data.billerCode,
         productCode: parsed.data.productCode,
         amountKobo: parsed.data.amountKobo,
         validationId: parsed.data.validationId,
@@ -207,16 +211,18 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
         return { id: prior.id as string, status: prior.status as string, reused: true };
       }
       if (validation.consumed_by_transaction_id ||
+          validation.category_code !== parsed.data.categoryCode ||
+          validation.biller_code !== parsed.data.billerCode ||
           validation.product_code !== parsed.data.productCode ||
           new Date(validation.expires_at).getTime() <= Date.now()) {
         throw new Error("BILL_PAYMENT_VALIDATION_UNAVAILABLE");
       }
       const inserted = await client.query(
-        "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,provider,environment,product_code,customer_reference_hash,amount_kobo,status,validation_reference) " +
-        "VALUES($1,$2,$3,'monnify',$4,$5,$6,$7,'validated',$8) RETURNING id,status",
+        "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,provider,environment,category_code,biller_code,product_code,customer_reference_hash,amount_kobo,status,validation_reference) " +
+        "VALUES($1,$2,$3,'monnify',$4,$5,$6,$7,$8,$9,'validated',$10) RETURNING id,status",
         [req.userId, parsed.data.idempotencyKey, requestFingerprint, getMonnifyBillsEnvironment(),
-          parsed.data.productCode, validation.customer_reference_hash, parsed.data.amountKobo,
-          validation.validation_reference]
+          parsed.data.categoryCode, parsed.data.billerCode, parsed.data.productCode,
+          validation.customer_reference_hash, parsed.data.amountKobo, validation.validation_reference]
       );
       const transaction = inserted.rows[0];
       await client.query(
