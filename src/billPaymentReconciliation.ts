@@ -83,6 +83,7 @@ export async function reconcilePendingBillPayments(): Promise<{ scanned: number;
         });
         const result = finalState === "succeeded" ? "reconciled_success"
           : finalState === "failed" ? "reconciled_failure"
+          : finalState === "pending" && attempt >= MAX_ATTEMPTS ? "retry_exhausted"
           : finalState === "pending" ? "still_pending" : "terminal_or_missing";
         await lockClient.query(
           "UPDATE bill_payment_transactions SET reconciliation_last_result=$2 WHERE id=$1",
