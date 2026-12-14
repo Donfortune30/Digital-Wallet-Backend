@@ -7,7 +7,7 @@ import { monnifyBillsGet, monnifyBillsPost, monnifyBillsRequery, getMonnifyBills
 import { BillPaymentState, assertBillPaymentTransition } from "./billPaymentLifecycle";
 import { fingerprintCustomerReference } from "./billPaymentLifecycle";
 import { createHash } from "node:crypto";
-import { extractMonnifyValidationReference } from "./billPaymentIntents";
+import { extractMonnifyValidationReference, monnifyRequiresValidationReference } from "./billPaymentIntents";
 import { catalogueCode, catalogueName, classifyBillService, extractCatalogueItems } from "./billServiceCatalog";
 import { billAmountMatchesPricing, resolveBillProductPricing } from "./billProductPricing";
 import { verifyTransactionPinForBillPayment } from "./transactionPin";
@@ -167,8 +167,11 @@ router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) =>
       productCode: parsed.data.productCode, customerId: parsed.data.customerId
     });
     const validationReference = extractMonnifyValidationReference(validation);
+    if (monnifyRequiresValidationReference(validation) && !validationReference) {
+      throw new Error("MONNIFY_VALIDATION_REFERENCE_MISSING");
+    }
     let validationId: string | null = null;
-    if (validationReference && req.userId) {
+    if (req.userId) {
       validationStage = "persist_validation";
       const saved = await pool.query(
         "INSERT INTO bill_payment_customer_validations(user_id,category_code,biller_code,product_code,customer_reference_hash,validation_reference) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
