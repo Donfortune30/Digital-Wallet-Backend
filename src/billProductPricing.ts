@@ -11,7 +11,7 @@ function field(object: Record<string, unknown>, keys: string[]): unknown {
 function moneyToKobo(value: unknown): number | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const text = String(value).trim();
-  if (!/^\\d{1,9}(?:\\.\\d{1,2})?$/.test(text)) return null;
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(text)) return null;
   const [whole, fraction = ""] = text.split(".");
   const kobo = BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
   if (kobo < 1n || kobo > 5_000_000_000n) return null;
