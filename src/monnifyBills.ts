@@ -21,8 +21,8 @@ function config(): MonnifyConfig {
   const environment = getMonnifyBillsEnvironment();
   const apiKey = process.env.MONNIFY_API_KEY ?? "";
   const secret = process.env.MONNIFY_SECRET_KEY ?? "";
-  const expectedPrefix = environment === "LIVE" ? "MK_PROD_" : "MK_TEST_";
-  if (!apiKey.startsWith(expectedPrefix) || !secret) {
+  const invalidKey = environment === "LIVE" ? apiKey.startsWith("MK_TEST_") : !apiKey.startsWith("MK_TEST_");
+  if (invalidKey || !secret) {
     throw new Error(environment === "LIVE"
       ? "MONNIFY_LIVE_CREDENTIALS_NOT_CONFIGURED"
       : "MONNIFY_SANDBOX_CREDENTIALS_NOT_CONFIGURED");
