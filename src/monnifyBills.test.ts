@@ -13,32 +13,38 @@ test("sandbox can reuse the existing sandbox account credentials for read-only b
   assert.equal(hasMonnifyBillsCredentials({ MONNIFY_API_KEY: "MK_PROD_like", MONNIFY_SECRET_KEY: "secret" }), false);
 });
 
-test("live bills payment never falls back to sandbox account-enquiry credentials", () => {
+test("live Bills Payment uses the standard production account credentials", () => {
   assert.equal(hasMonnifyBillsCredentials({
     MONNIFY_BILLS_ENV: "LIVE",
-    MONNIFY_API_KEY: "MK_TEST_existing",
-    MONNIFY_SECRET_KEY: "sandbox-secret"
-  }), false);
-  assert.equal(hasMonnifyBillsCredentials({
-    MONNIFY_BILLS_ENV: "LIVE",
-    MONNIFY_BILLS_API_KEY: "MK_LIVE_key",
-    MONNIFY_BILLS_SECRET_KEY: "live-secret"
+    MONNIFY_API_KEY: "MK_PROD_standard",
+    MONNIFY_SECRET_KEY: "standard-live-secret"
   }), true);
 });
 
-test("partial dedicated credentials do not mix with account-enquiry credentials", () => {
+test("sandbox account credentials are rejected in live mode", () => {
   assert.equal(hasMonnifyBillsCredentials({
-    MONNIFY_BILLS_API_KEY: "MK_TEST_dedicated",
-    MONNIFY_API_KEY: "MK_TEST_existing",
+    MONNIFY_BILLS_ENV: "LIVE",
+    MONNIFY_API_KEY: "MK_TEST_standard",
     MONNIFY_SECRET_KEY: "sandbox-secret"
   }), false);
 });
 
-test("live mode requires both dedicated production key and secret", () => {
+test("standard account credentials take precedence over legacy Bills-specific values", () => {
   assert.equal(hasMonnifyBillsCredentials({
     MONNIFY_BILLS_ENV: "LIVE",
-    MONNIFY_BILLS_SECRET_KEY: "live-secret"
-  }), false);
+    MONNIFY_API_KEY: "MK_PROD_standard",
+    MONNIFY_SECRET_KEY: "standard-live-secret",
+    MONNIFY_BILLS_API_KEY: "MK_TEST_legacy",
+    MONNIFY_BILLS_SECRET_KEY: "legacy-secret"
+  }), true);
+});
+
+test("legacy Bills-specific credentials remain a fallback only when standard pair is absent", () => {
+  assert.equal(hasMonnifyBillsCredentials({
+    MONNIFY_BILLS_ENV: "LIVE",
+    MONNIFY_BILLS_API_KEY: "MK_PROD_legacy",
+    MONNIFY_BILLS_SECRET_KEY: "legacy-live-secret"
+  }), true);
 });
 
 test("read-only catalogue client blocks vend, requery and path traversal", async () => {
