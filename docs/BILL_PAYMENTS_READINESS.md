@@ -40,4 +40,4 @@ Live vending remains disabled until:
 
 
 ## Scheduled status reconciliation
-The backend runs a single-instance PostgreSQL-advisory-locked worker for submitted/pending bill transactions that already have a merchant vend reference. It calls Monnify requery only; it never sends a second vend request or debits a wallet. Status checks use bounded exponential backoff and append immutable transaction events. Records that exhaust retries remain pending for manual review; they are never silently marked successful.
+The backend runs a single-instance PostgreSQL-advisory-locked worker for submitted/pending bill transactions that already have a merchant vend reference. It calls Monnify requery only; it never sends a second vend request or debits a wallet. Status checks use bounded exponential backoff and append immutable transaction events. After eight status checks, records that remain pending or exhaust provider-error retries are marked for manual review; they are never silently marked successful.
