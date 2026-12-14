@@ -34,7 +34,7 @@ function resolveCredentials(env: NodeJS.ProcessEnv): { apiKey: string; secret: s
 export function hasMonnifyBillsCredentials(env: NodeJS.ProcessEnv = process.env): boolean {
   const environment = getMonnifyBillsEnvironment(env);
   const { apiKey, secret } = resolveCredentials(env);
-  return Boolean(secret) && (environment === "LIVE" ? !apiKey.startsWith("MK_TEST_") : apiKey.startsWith("MK_TEST_"));
+  return Boolean(apiKey && secret) && (environment === "LIVE" ? !apiKey.startsWith("MK_TEST_") : apiKey.startsWith("MK_TEST_"));
 }
 
 function config(): MonnifyConfig {
