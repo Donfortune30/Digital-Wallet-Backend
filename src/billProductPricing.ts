@@ -12,7 +12,9 @@ function moneyToKobo(value: unknown): number | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const text = String(value).trim();
   if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(text)) return null;
-  const [whole, fraction = ""] = text.split(".");
+  const parts = text.split(".");
+  const whole = parts[0] ?? "0";
+  const fraction = parts[1] ?? "";
   const kobo = BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
   if (kobo < 1n || kobo > 5_000_000_000n) return null;
   return Number(kobo);
