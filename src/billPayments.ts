@@ -109,6 +109,39 @@ router.post("/bill-payments/validate-customer", async (req, res) => {
   }
 });
 
+router.get("/bill-payments/transactions", async (req: AuthRequest, res) => {
+  if (!req.userId) { res.status(401).json({ error: "Sign in to view bill-payment history." }); return; }
+  const parsed = z.object({
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    offset: z.coerce.number().int().min(0).max(10_000).default(0)
+  }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid transaction-history request." }); return; }
+  try {
+    const result = await pool.query(
+      "SELECT id,product_code,amount_kobo,currency,status,created_at,updated_at,completed_at " +
+      "FROM bill_payment_transactions WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
+      [req.userId, parsed.data.limit, parsed.data.offset]
+    );
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      transactions: result.rows.map(row => ({
+        id: row.id,
+        productCode: row.product_code,
+        amountKobo: String(row.amount_kobo),
+        currency: row.currency,
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        completedAt: row.completed_at
+      })),
+      limit: parsed.data.limit,
+      offset: parsed.data.offset
+    });
+  } catch {
+    res.status(500).json({ error: "Bill-payment history is temporarily unavailable." });
+  }
+});
+
 router.post("/bill-payments/transactions/:transactionId/requery", async (req: AuthRequest, res) => {
   const parsed = z.string().uuid().safeParse(req.params.transactionId);
   if (!parsed.success || !req.userId) { res.status(400).json({ error: "Invalid transaction reference." }); return; }
