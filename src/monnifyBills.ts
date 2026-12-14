@@ -5,27 +5,45 @@ type MonnifyEnvelope<T = unknown> = {
   responseBody?: T;
 };
 
-const API = "https://sandbox.monnify.com/api";
-let token: string | null = null;
-let tokenExpiresAt = 0;
+type MonnifyBillsEnvironment = "SANDBOX" | "LIVE";
+type MonnifyConfig = { apiKey: string; secret: string; apiBase: string; environment: MonnifyBillsEnvironment };
+
+let cachedToken: { value: string; expiresAt: number; environment: MonnifyBillsEnvironment } | null = null;
 let tokenPromise: Promise<string> | null = null;
 
-function config() {
+export function getMonnifyBillsEnvironment(env: NodeJS.ProcessEnv = process.env): MonnifyBillsEnvironment {
+  const value = (env.MONNIFY_BILLS_ENV ?? "SANDBOX").trim().toUpperCase();
+  if (value !== "SANDBOX" && value !== "LIVE") throw new Error("MONNIFY_BILLS_ENV_INVALID");
+  return value;
+}
+
+function config(): MonnifyConfig {
+  const environment = getMonnifyBillsEnvironment();
   const apiKey = process.env.MONNIFY_API_KEY ?? "";
   const secret = process.env.MONNIFY_SECRET_KEY ?? "";
-  if (!apiKey.startsWith("MK_TEST_") || !secret) {
-    throw new Error("MONNIFY_SANDBOX_CREDENTIALS_NOT_CONFIGURED");
+  const expectedPrefix = environment === "LIVE" ? "MK_PROD_" : "MK_TEST_";
+  if (!apiKey.startsWith(expectedPrefix) || !secret) {
+    throw new Error(environment === "LIVE"
+      ? "MONNIFY_LIVE_CREDENTIALS_NOT_CONFIGURED"
+      : "MONNIFY_SANDBOX_CREDENTIALS_NOT_CONFIGURED");
   }
-  return { apiKey, secret };
+  return {
+    apiKey,
+    secret,
+    environment,
+    apiBase: environment === "LIVE" ? "https://api.monnify.com/api" : "https://sandbox.monnify.com/api"
+  };
 }
 
 async function accessToken(): Promise<string> {
-  if (token && Date.now() < tokenExpiresAt) return token;
+  const settings = config();
+  if (cachedToken && cachedToken.environment === settings.environment && Date.now() < cachedToken.expiresAt) {
+    return cachedToken.value;
+  }
   if (tokenPromise) return tokenPromise;
   tokenPromise = (async () => {
-    const { apiKey, secret } = config();
-    const basic = Buffer.from(apiKey + ":" + secret, "utf8").toString("base64");
-    const response = await fetch(API + "/v1/auth/login", {
+    const basic = Buffer.from(settings.apiKey + ":" + settings.secret, "utf8").toString("base64");
+    const response = await fetch(settings.apiBase + "/v1/auth/login", {
       method: "POST",
       headers: { Authorization: "Basic " + basic, Accept: "application/json" },
       signal: AbortSignal.timeout(12_000)
@@ -37,8 +55,11 @@ async function accessToken(): Promise<string> {
     if (!response.ok || body.requestSuccessful !== true || !access) {
       throw new Error("MONNIFY_AUTH_FAILED");
     }
-    token = access;
-    tokenExpiresAt = Date.now() + Math.max(60, Number(body.responseBody?.expiresIn ?? 3600) - 60) * 1000;
+    cachedToken = {
+      value: access,
+      environment: settings.environment,
+      expiresAt: Date.now() + Math.max(60, Number(body.responseBody?.expiresIn ?? 3600) - 60) * 1000
+    };
     return access;
   })();
   try { return await tokenPromise; }
@@ -49,8 +70,9 @@ export async function monnifyBillsGet<T>(path: string): Promise<T> {
   if (!path.startsWith("/v1/vas/bills-payment/") || path.includes("..") || path.includes("/vend") || path.includes("/requery") || path.includes("/validate-customer")) {
     throw new Error("MONNIFY_BILLS_ROUTE_NOT_ALLOWED");
   }
+  const settings = config();
   const bearer = await accessToken();
-  const response = await fetch(API + path, {
+  const response = await fetch(settings.apiBase + path, {
     headers: { Authorization: "Bearer " + bearer, Accept: "application/json" },
     signal: AbortSignal.timeout(12_000)
   });
@@ -67,8 +89,9 @@ export async function monnifyBillsPost<T>(path: string, payload: unknown): Promi
   if (path !== "/v1/vas/bills-payment/validate-customer") {
     throw new Error("MONNIFY_BILLS_ROUTE_NOT_ALLOWED");
   }
+  const settings = config();
   const bearer = await accessToken();
-  const response = await fetch(API + path, {
+  const response = await fetch(settings.apiBase + path, {
     method: "POST",
     headers: { Authorization: "Bearer " + bearer, Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify(payload),
