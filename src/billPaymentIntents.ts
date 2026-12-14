@@ -16,3 +16,17 @@ export function extractMonnifyValidationReference(value: unknown, depth = 0): st
   }
   return null;
 }
+
+/** Monnify only requires a validation reference when vendInstruction says so. */
+export function monnifyRequiresValidationReference(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const object = value as Record<string, unknown>;
+  const instruction = object.vendInstruction;
+  if (instruction && typeof instruction === "object") {
+    return (instruction as Record<string, unknown>).requireValidationRef === true;
+  }
+  for (const child of Object.values(object)) {
+    if (child && typeof child === "object" && monnifyRequiresValidationReference(child)) return true;
+  }
+  return false;
+}
