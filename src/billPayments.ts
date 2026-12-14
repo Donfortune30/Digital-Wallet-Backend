@@ -16,12 +16,12 @@ export const BILL_PAYMENT_CATEGORIES = [
 
 export function buildBillersQuery(categoryCode: string | undefined, page: number, size: number): string {
   const query = new URLSearchParams({ page: String(page), size: String(size) });
-  if (categoryCode) query.set("categoryCode", categoryCode);
+  if (categoryCode) query.set("category_code", categoryCode);
   return query.toString();
 }
 
 export function buildBillProductsQuery(billerCode: string, page: number, size: number): string {
-  return new URLSearchParams({ billerCode, page: String(page), size: String(size) }).toString();
+  return new URLSearchParams({ biller_code: billerCode, page: String(page), size: String(size) }).toString();
 }
 
 export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
