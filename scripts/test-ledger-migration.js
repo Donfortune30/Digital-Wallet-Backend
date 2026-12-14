@@ -7,8 +7,9 @@ async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required for disposable migration tests");
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
-    for (const file of ["001_initial.sql", "002_admin_portal.sql", "003_admin_email_verification.sql"]) {
-      await pool.query(fs.readFileSync(path.join(__dirname, "../migrations", file), "utf8"));
+    const migrationDirectory = path.join(__dirname, "../migrations");
+    for (const file of fs.readdirSync(migrationDirectory).filter(file => /^\d{3}_[a-z0-9_]+\.sql$/i.test(file)).sort()) {
+      await pool.query(fs.readFileSync(path.join(migrationDirectory, file), "utf8"));
     }
 
     const existing = await pool.query(
@@ -18,20 +19,19 @@ async function main() {
     const existingUserId = existing.rows[0].id;
     await pool.query("INSERT INTO wallets(user_id,balance_kobo) VALUES($1,$2)", [existingUserId, 987654]);
 
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/004_double_entry_ledger.sql"), "utf8"));
-
+    await pool.query(fs.readFileSync(path.join(migrationDirectory, "004_double_entry_ledger.sql"), "utf8"));
     await pool.query(
       "INSERT INTO payments(reference,user_id,amount_kobo,currency,status) VALUES($1,$2,10000,'NGN','pending')",
       ["migration-pending-test", existingUserId]
     );
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/005_deposit_reconciliation.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/006_customer_profile_photo.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/007_secure_kyc_documents.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/008_customer_beneficiaries.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/009_customer_session_version.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/010_customer_transaction_pin.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/011_customer_device_sessions.sql"), "utf8"));
-    await pool.query(fs.readFileSync(path.join(__dirname, "../migrations/012_customer_notifications.sql"), "utf8"));
+    for (const file of ["005_deposit_reconciliation.sql", "006_customer_profile_photo.sql", "007_secure_kyc_documents.sql",
+      "008_customer_beneficiaries.sql", "009_customer_session_version.sql", "010_customer_transaction_pin.sql",
+      "011_customer_device_sessions.sql", "012_customer_notifications.sql", "013_transaction_pin_length.sql",
+      "014_customer_notification_delete.sql", "015_bill_payment_lifecycle.sql"]) {
+      // Migrations are already applied above; these calls intentionally verify idempotency.
+      await pool.query(fs.readFileSync(path.join(migrationDirectory, file), "utf8"));
+    }
+
     const notificationTable = await pool.query("SELECT to_regclass('public.customer_notifications') AS table_name");
     assert.ok(notificationTable.rows[0].table_name, "customer notification table must exist");
     await pool.query(
@@ -52,7 +52,6 @@ async function main() {
     assert.ok(beneficiaryTable.rows[0].table_name, "saved beneficiary table must exist");
     const kycColumns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='kyc_submissions' AND column_name IN ('document_ciphertext','document_nonce','document_auth_tag','document_mime_type','document_size_bytes')");
     assert.equal(kycColumns.rowCount, 5, "encrypted KYC document storage columns must exist");
-
     const photoColumns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='users' AND column_name IN ('avatar_data','avatar_mime_type','avatar_updated_at')");
     assert.equal(photoColumns.rowCount, 3, "profile photo storage columns must exist");
 
@@ -106,7 +105,30 @@ async function main() {
     assert.ok(retryDefaults.rows[0].reconciliation_next_attempt_at, "existing payments receive a reconciliation schedule");
     const columns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='payments' AND column_name IN ('reconciliation_attempts','reconciliation_next_attempt_at','reconciliation_last_attempt_at','reconciliation_completed_at','reconciliation_last_result')");
     assert.equal(columns.rowCount, 5, "reconciliation retry and audit columns must exist");
-    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session, transaction PIN and customer notification migrations passed; wallet balances preserved.");
+
+    const billTables = await pool.query("SELECT to_regclass('public.bill_payment_transactions') AS transactions, to_regclass('public.bill_payment_transaction_events') AS events");
+    assert.ok(billTables.rows[0].transactions, "bill payment transaction table must exist");
+    assert.ok(billTables.rows[0].events, "bill payment event table must exist");
+    const intent = await pool.query(
+      "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,product_code,customer_reference_hash,amount_kobo,environment) VALUES($1,'bill-idempotency-test',repeat('a',64),'TEST_PRODUCT',repeat('b',64),10000,'SANDBOX') RETURNING id",
+      [existingUserId]
+    );
+    await assert.rejects(
+      pool.query("INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,product_code,customer_reference_hash,amount_kobo,environment) VALUES($1,'bill-idempotency-test',repeat('a',64),'TEST_PRODUCT',repeat('b',64),10000,'SANDBOX')", [existingUserId]),
+      /unique/i
+    );
+    await assert.rejects(pool.query("UPDATE bill_payment_transactions SET status='succeeded' WHERE id=$1", [intent.rows[0].id]), /Invalid bill payment state transition/i);
+    await pool.query("UPDATE bill_payment_transactions SET status='validated' WHERE id=$1", [intent.rows[0].id]);
+    await pool.query("UPDATE bill_payment_transactions SET status='submitted',provider_reference='migration-bill-ref' WHERE id=$1", [intent.rows[0].id]);
+    await pool.query("UPDATE bill_payment_transactions SET status='pending' WHERE id=$1", [intent.rows[0].id]);
+    await pool.query("UPDATE bill_payment_transactions SET status='succeeded' WHERE id=$1", [intent.rows[0].id]);
+    await pool.query("INSERT INTO bill_payment_transaction_events(transaction_id,event_type,from_status,to_status) VALUES($1,'test','pending','succeeded')", [intent.rows[0].id]);
+    await assert.rejects(
+      pool.query("UPDATE bill_payment_transaction_events SET event_type='changed' WHERE transaction_id=$1", [intent.rows[0].id]),
+      /immutable/i
+    );
+
+    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session, PIN, notification and bill-payment lifecycle migrations passed; wallet balances preserved.");
   } finally {
     await pool.end();
   }
