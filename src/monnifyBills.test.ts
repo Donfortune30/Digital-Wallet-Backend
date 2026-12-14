@@ -18,7 +18,7 @@ test("Monnify Bills Payment client refuses missing or environment-mismatched cre
     delete process.env.MONNIFY_BILLS_ENV;
     await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/biller-categories"), /MONNIFY_SANDBOX_CREDENTIALS_NOT_CONFIGURED/);
 
-    process.env.MONNIFY_API_KEY = "MK_PROD_not-a-test-key";
+    process.env.MONNIFY_API_KEY = "MK_LIVE_like-key";
     process.env.MONNIFY_SECRET_KEY = "configured";
     await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/biller-categories"), /MONNIFY_SANDBOX_CREDENTIALS_NOT_CONFIGURED/);
 
