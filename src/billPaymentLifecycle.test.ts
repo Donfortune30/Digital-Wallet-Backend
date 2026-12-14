@@ -8,7 +8,8 @@ import {
 } from "./billPaymentLifecycle";
 
 test("allows the provider lifecycle without treating pending as success", () => {
-  assert.equal(billPaymentNextState("created", "accepted"), "submitted");
+  assert.equal(billPaymentNextState("created", "failure"), "failed");
+  assert.equal(billPaymentNextState("validated", "accepted"), "submitted");
   assert.equal(billPaymentNextState("submitted", "in_progress"), "pending");
   assert.equal(billPaymentNextState("pending", "success"), "succeeded");
 });
