@@ -176,7 +176,7 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
     billerCode: z.string().trim().min(1).max(80),
     productCode: z.string().trim().min(1).max(100),
     amountKobo: z.number().int().min(1).max(5_000_000_000),
-    transactionPin: z.string().regex(/^\\d{4}$/),
+    transactionPin: z.string().regex(/^\d{4}$/),
     idempotencyKey: z.string().uuid()
   }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Invalid bill-payment transaction details. Enter your four-digit transaction PIN." }); return; }
