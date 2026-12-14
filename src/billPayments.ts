@@ -8,6 +8,7 @@ import { BillPaymentState, assertBillPaymentTransition } from "./billPaymentLife
 import { fingerprintCustomerReference } from "./billPaymentLifecycle";
 import { createHash } from "node:crypto";
 import { extractMonnifyValidationReference } from "./billPaymentIntents";
+import { catalogueCode, catalogueName, classifyBillService, extractCatalogueItems } from "./billServiceCatalog";
 
 export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
@@ -67,7 +68,10 @@ router.get("/bill-payments/readiness", (_req, res) => {
 router.get("/bill-payments/categories", async (_req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   try {
-    const categories = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]).filter(item =>
+      classifyBillService(catalogueCode(item, "category"), catalogueName(item, "category")) !== null
+    );
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), categories });
   } catch {
     res.status(502).json({ error: "Monnify biller catalogue is temporarily unavailable." });
@@ -75,10 +79,16 @@ router.get("/bill-payments/categories", async (_req, res) => {
 });
 
 router.get("/bill-payments/billers", async (req, res) => {
-  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80).optional(), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid biller search." }); return; }
-  const query = buildBillersQuery(parsed.data.categoryCode, parsed.data.page, parsed.data.size);
+  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Choose a supported bill-payment service." }); return; }
   try {
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]);
+    const category = categories.find(item => catalogueCode(item, "category") === parsed.data.categoryCode);
+    if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
+      res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
+    }
+    const query = buildBillersQuery(parsed.data.categoryCode, parsed.data.page, parsed.data.size);
     const billers = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + query);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), billers });
@@ -88,10 +98,21 @@ router.get("/bill-payments/billers", async (req, res) => {
 });
 
 router.get("/bill-payments/products", async (req, res) => {
-  const parsed = z.object({ billerCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
-  if (!parsed.success) { res.status(400).json({ error: "A valid biller code is required." }); return; }
-  const query = buildBillProductsQuery(parsed.data.billerCode, parsed.data.page, parsed.data.size);
+  const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80), billerCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: "Choose a provider within a supported service." }); return; }
   try {
+    const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
+    const categories = extractCatalogueItems(catalogue, ["categories"]);
+    const category = categories.find(item => catalogueCode(item, "category") === parsed.data.categoryCode);
+    if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
+      res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
+    }
+    const billersPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + buildBillersQuery(parsed.data.categoryCode, 0, 100));
+    const billers = extractCatalogueItems(billersPayload, ["billers"]);
+    if (!billers.some(item => catalogueCode(item, "biller") === parsed.data.billerCode)) {
+      res.status(400).json({ error: "This provider does not belong to the selected service." }); return;
+    }
+    const query = buildBillProductsQuery(parsed.data.billerCode, parsed.data.page, parsed.data.size);
     const products = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + query);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), products });
