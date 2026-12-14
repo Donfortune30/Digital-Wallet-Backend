@@ -15,16 +15,17 @@ The Monnify-maintained Node.js SDK confirms the API sequence and paths:
 The current backend supports read-only catalogue discovery and customer validation. It deliberately does not expose vend or requery yet. Provider API paths and request semantics are checked against the Monnify-maintained SDK, not guessed.
 
 ## Environment configuration
-- `MONNIFY_BILLS_ENV=SANDBOX` (default) uses `https://sandbox.monnify.com/api` and requires an `MK_TEST_` API key.
-- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and requires a non-sandbox API key (the client rejects `MK_TEST_` keys in Live mode).
-- Both environments use `MONNIFY_API_KEY` and `MONNIFY_SECRET_KEY`; credentials must remain in Render environment variables and must never be committed or placed in Android.
+- `MONNIFY_BILLS_ENV=SANDBOX` (default) uses `https://sandbox.monnify.com/api` and requires an `MK_TEST_` Bills Payment API key.
+- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and rejects sandbox keys.
+- Bills Payment credentials use the dedicated `MONNIFY_BILLS_API_KEY` and `MONNIFY_BILLS_SECRET_KEY` variables. The separate `MONNIFY_API_KEY` and `MONNIFY_SECRET_KEY` remain reserved for the existing account-name enquiry integration.
+- Keep all credentials in Render environment variables; never commit them or place them in Android.
 - Switching the read-only API environment does not activate bill vending or move customer funds.
 
 ## Activation and production gates
-Monnify confirmed by email that Bills Payment is enabled on the merchant account. That confirmation is recorded as provider activation, but live API credentials and a successful live authentication/catalogue check have not yet been verified. Existing Monnify account-name verification credentials do not prove Bills Payment credentials are configured.
+Monnify confirmed by email that Bills Payment is enabled on the merchant account. This confirms product activation at account level, not that dedicated live Bills Payment API credentials have been configured or tested. Live authentication, catalogue and customer validation remain to be verified.
 
 Live vending remains disabled until:
-1. Live API credentials are configured and live authentication, catalogue and customer validation are verified.
+1. Dedicated live Bills Payment credentials are configured and live authentication, catalogue and customer validation are verified.
 2. A licensed financial partner and approved custody/settlement model are confirmed.
 3. Wallet debit, provider vend, per-customer idempotency, signed callback/requery, refund/reversal, reconciliation and audit controls are implemented and tested end-to-end.
 4. Product pricing, fees, limits, customer disclosures and table-format receipts are approved.
