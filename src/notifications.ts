@@ -17,7 +17,7 @@ router.get("/me/notifications", async (req: AuthRequest, res) => {
         "SELECT id,category,title,message,reference,created_at,read_at FROM customer_notifications WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT $2",
         [req.userId, parsed.data.limit]
       ),
-      pool.query("SELECT COUNT(*)::int AS count FROM customer_notifications WHERE user_id=$1 AND read_at IS NULL AND deleted_at IS NULL AND deleted_at IS NULL", [req.userId])
+      pool.query("SELECT COUNT(*)::int AS count FROM customer_notifications WHERE user_id=$1 AND read_at IS NULL AND deleted_at IS NULL", [req.userId])
     ]);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ notifications: items.rows, unreadCount: unread.rows[0].count });
@@ -42,25 +42,10 @@ router.delete("/me/notifications/:id", mutationLimit, async (req: AuthRequest, r
   }
 });
 
-router.delete("/me/notifications/:id", mutationLimit, async (req: AuthRequest, res) => {
-  const id = z.string().uuid().safeParse(req.params.id);
-  if (!id.success) { res.status(404).json({ error: "Notification not found." }); return; }
-  try {
-    const result = await pool.query(
-      "UPDATE customer_notifications SET deleted_at=NOW() WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL RETURNING id",
-      [id.data, req.userId]
-    );
-    if (!result.rowCount) { res.status(404).json({ error: "Notification not found." }); return; }
-    res.json({ success: true });
-  } catch {
-    res.status(503).json({ error: "Notification could not be deleted." });
-  }
-});
-
 router.patch("/me/notifications/read-all", mutationLimit, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query(
-      "UPDATE customer_notifications SET read_at=NOW() WHERE user_id=$1 AND read_at IS NULL",
+      "UPDATE customer_notifications SET read_at=NOW() WHERE user_id=$1 AND read_at IS NULL AND deleted_at IS NULL",
       [req.userId]
     );
     res.json({ success: true, updatedCount: result.rowCount ?? 0 });
@@ -74,7 +59,7 @@ router.patch("/me/notifications/:id/read", mutationLimit, async (req: AuthReques
   if (!id.success) { res.status(404).json({ error: "Notification not found." }); return; }
   try {
     const result = await pool.query(
-      "UPDATE customer_notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 RETURNING id,read_at",
+      "UPDATE customer_notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL RETURNING id,read_at",
       [id.data, req.userId]
     );
     if (!result.rowCount) { res.status(404).json({ error: "Notification not found." }); return; }
