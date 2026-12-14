@@ -7,6 +7,7 @@ type MonnifyEnvelope<T = unknown> = {
 
 type MonnifyBillsEnvironment = "SANDBOX" | "LIVE";
 type MonnifyConfig = { apiKey: string; secret: string; apiBase: string; environment: MonnifyBillsEnvironment };
+export type MonnifyBillRequeryStatus = "IN_PROGRESS" | "SUCCESS" | "FAILED";
 
 let cachedToken: { value: string; expiresAt: number; environment: MonnifyBillsEnvironment } | null = null;
 let tokenPromise: { environment: MonnifyBillsEnvironment; promise: Promise<string> } | null = null;
@@ -19,8 +20,6 @@ export function getMonnifyBillsEnvironment(env: NodeJS.ProcessEnv = process.env)
 
 function config(): MonnifyConfig {
   const environment = getMonnifyBillsEnvironment();
-  // Bills Payment has its own product credentials. Do not reuse the separate
-  // account-name-enquiry/disbursement credentials from MONNIFY_API_KEY.
   const apiKey = process.env.MONNIFY_BILLS_API_KEY ?? "";
   const secret = process.env.MONNIFY_BILLS_SECRET_KEY ?? "";
   const invalidKey = environment === "LIVE" ? apiKey.startsWith("MK_TEST_") : !apiKey.startsWith("MK_TEST_");
@@ -30,38 +29,27 @@ function config(): MonnifyConfig {
       : "MONNIFY_SANDBOX_BILLS_CREDENTIALS_NOT_CONFIGURED");
   }
   return {
-    apiKey,
-    secret,
-    environment,
+    apiKey, secret, environment,
     apiBase: environment === "LIVE" ? "https://api.monnify.com/api" : "https://sandbox.monnify.com/api"
   };
 }
 
 async function accessToken(): Promise<string> {
   const settings = config();
-  if (cachedToken && cachedToken.environment === settings.environment && Date.now() < cachedToken.expiresAt) {
-    return cachedToken.value;
-  }
+  if (cachedToken && cachedToken.environment === settings.environment && Date.now() < cachedToken.expiresAt) return cachedToken.value;
   if (tokenPromise?.environment === settings.environment) return tokenPromise.promise;
   const promise = (async () => {
     const basic = Buffer.from(settings.apiKey + ":" + settings.secret, "utf8").toString("base64");
     const response = await fetch(settings.apiBase + "/v1/auth/login", {
-      method: "POST",
-      headers: { Authorization: "Basic " + basic, Accept: "application/json" },
+      method: "POST", headers: { Authorization: "Basic " + basic, Accept: "application/json" },
       signal: AbortSignal.timeout(12_000)
     });
     let body: MonnifyEnvelope<{ accessToken?: string; expiresIn?: number }>;
-    try { body = await response.json() as typeof body; }
-    catch { throw new Error("MONNIFY_AUTH_FAILED"); }
+    try { body = await response.json() as typeof body; } catch { throw new Error("MONNIFY_AUTH_FAILED"); }
     const access = body.responseBody?.accessToken;
-    if (!response.ok || body.requestSuccessful !== true || !access) {
-      throw new Error("MONNIFY_AUTH_FAILED");
-    }
-    cachedToken = {
-      value: access,
-      environment: settings.environment,
-      expiresAt: Date.now() + Math.max(60, Number(body.responseBody?.expiresIn ?? 3600) - 60) * 1000
-    };
+    if (!response.ok || body.requestSuccessful !== true || !access) throw new Error("MONNIFY_AUTH_FAILED");
+    cachedToken = { value: access, environment: settings.environment,
+      expiresAt: Date.now() + Math.max(60, Number(body.responseBody?.expiresIn ?? 3600) - 60) * 1000 };
     return access;
   })();
   tokenPromise = { environment: settings.environment, promise };
@@ -69,42 +57,53 @@ async function accessToken(): Promise<string> {
   finally { if (tokenPromise?.promise === promise) tokenPromise = null; }
 }
 
-export async function monnifyBillsGet<T>(path: string): Promise<T> {
-  if (!path.startsWith("/v1/vas/bills-payment/") || path.includes("..") || path.includes("/vend") || path.includes("/requery") || path.includes("/validate-customer")) {
-    throw new Error("MONNIFY_BILLS_ROUTE_NOT_ALLOWED");
-  }
+async function authenticatedRequest<T>(path: string, method: "GET" | "POST", payload?: unknown): Promise<T> {
   const settings = config();
   const bearer = await accessToken();
   const response = await fetch(settings.apiBase + path, {
-    headers: { Authorization: "Bearer " + bearer, Accept: "application/json" },
+    method,
+    headers: { Authorization: "Bearer " + bearer, Accept: "application/json",
+      ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+    ...(method === "POST" ? { body: JSON.stringify(payload) } : {}),
     signal: AbortSignal.timeout(12_000)
   });
   let body: MonnifyEnvelope<T>;
-  try { body = await response.json() as typeof body; }
-  catch { throw new Error("MONNIFY_BILLS_PROVIDER_FAILED"); }
+  try { body = await response.json() as typeof body; } catch { throw new Error("MONNIFY_BILLS_PROVIDER_FAILED"); }
   if (!response.ok || body.requestSuccessful !== true || body.responseCode !== "0" || body.responseBody === undefined) {
     throw new Error("MONNIFY_BILLS_PROVIDER_FAILED");
   }
   return body.responseBody;
 }
 
-export async function monnifyBillsPost<T>(path: string, payload: unknown): Promise<T> {
-  if (path !== "/v1/vas/bills-payment/validate-customer") {
+export async function monnifyBillsGet<T>(path: string): Promise<T> {
+  if (!path.startsWith("/v1/vas/bills-payment/") || path.includes("..") || path.includes("/vend") ||
+      path.includes("/requery") || path.includes("/validate-customer")) {
     throw new Error("MONNIFY_BILLS_ROUTE_NOT_ALLOWED");
   }
-  const settings = config();
-  const bearer = await accessToken();
-  const response = await fetch(settings.apiBase + path, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + bearer, Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(12_000)
-  });
-  let body: MonnifyEnvelope<T>;
-  try { body = await response.json() as typeof body; }
-  catch { throw new Error("MONNIFY_BILLS_PROVIDER_FAILED"); }
-  if (!response.ok || body.requestSuccessful !== true || body.responseCode !== "0" || body.responseBody === undefined) {
-    throw new Error("MONNIFY_BILLS_PROVIDER_FAILED");
-  }
-  return body.responseBody;
+  return authenticatedRequest<T>(path, "GET");
+}
+
+export async function monnifyBillsPost<T>(path: string, payload: unknown): Promise<T> {
+  if (path !== "/v1/vas/bills-payment/validate-customer") throw new Error("MONNIFY_BILLS_ROUTE_NOT_ALLOWED");
+  return authenticatedRequest<T>(path, "POST", payload);
+}
+
+export function parseMonnifyBillRequery(body: {
+  status?: string;
+  reference?: string;
+  transactionReference?: string;
+}, expectedReference: string): MonnifyBillRequeryStatus {
+  const returnedReference = body.reference ?? body.transactionReference;
+  if (returnedReference && returnedReference !== expectedReference) throw new Error("MONNIFY_BILLS_REFERENCE_MISMATCH");
+  if (body.status === "IN_PROGRESS" || body.status === "SUCCESS" || body.status === "FAILED") return body.status;
+  throw new Error("MONNIFY_BILLS_REQUERY_STATUS_UNKNOWN");
+}
+
+export async function monnifyBillsRequery(reference: string): Promise<MonnifyBillRequeryStatus> {
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(reference)) throw new Error("MONNIFY_BILLS_REFERENCE_INVALID");
+  const query = new URLSearchParams({ reference });
+  const body = await authenticatedRequest<{
+    status?: string; reference?: string; transactionReference?: string;
+  }>("/v1/vas/bills-payment/requery?" + query.toString(), "GET");
+  return parseMonnifyBillRequery(body, reference);
 }

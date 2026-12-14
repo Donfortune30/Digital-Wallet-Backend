@@ -1,8 +1,10 @@
 import { Router } from "express";
-import { requireAuth } from "./auth";
+import { AuthRequest, requireAuth } from "./auth";
+import { pool, inTransaction } from "./db";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
-import { monnifyBillsGet, monnifyBillsPost } from "./monnifyBills";
+import { monnifyBillsGet, monnifyBillsPost, monnifyBillsRequery, getMonnifyBillsEnvironment } from "./monnifyBills";
+import { BillPaymentState, assertBillPaymentTransition } from "./billPaymentLifecycle";
 
 export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
@@ -12,9 +14,7 @@ export const BILL_PAYMENT_CATEGORIES = [
 ] as const;
 
 export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
-  const monnifyCredentialsPresent = Boolean(env.MONNIFY_API_KEY && env.MONNIFY_SECRET_KEY);
-  // Bills Payment is a separately activated Monnify product. Credentials alone
-  // do not prove activation, and the financial-partner production gate remains closed.
+  const monnifyCredentialsPresent = Boolean(env.MONNIFY_BILLS_API_KEY && env.MONNIFY_BILLS_SECRET_KEY);
   const providerActivationConfirmed = env.MONNIFY_BILLS_PAYMENT_ACTIVATED === "true";
   const financialPartnerApproved = false;
   const liveVendingEnabled = false;
@@ -23,9 +23,9 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
     ...(!financialPartnerApproved ? ["licensed_financial_partner_approval"] : []),
     "end_to_end_provider_and_ledger_certification"
   ];
-
   return {
     provider: "monnify",
+    environment: getMonnifyBillsEnvironment(env),
     categories: BILL_PAYMENT_CATEGORIES,
     catalogueAvailable: false,
     providerCredentialsPresent: monnifyCredentialsPresent,
@@ -34,8 +34,8 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
     liveVendingEnabled,
     blockers,
     nextStep: providerActivationConfirmed
-      ? "Test the sandbox catalogue and customer validation; live vending remains disabled pending licensed partner and ledger certification."
-      : "Monnify activation was confirmed by email; verify sandbox credentials and configure the activation flag before testing.",
+      ? "Verify the dedicated Bills Payment credentials and test catalogue and customer validation; live vending remains disabled pending partner and ledger certification."
+      : "Monnify activation was confirmed by email; configure the activation flag and verify dedicated Bills Payment credentials.",
     status: "preparation",
     message: "Bill payments are being prepared. Live purchases are not yet available."
   };
@@ -54,7 +54,7 @@ router.get("/bill-payments/categories", async (_req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   try {
     const categories = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
-    res.json({ provider: "monnify_sandbox", categories });
+    res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), categories });
   } catch {
     res.status(502).json({ error: "Monnify biller catalogue is temporarily unavailable." });
   }
@@ -68,7 +68,7 @@ router.get("/bill-payments/billers", async (req, res) => {
   try {
     const billers = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + query.toString());
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({ provider: "monnify_sandbox", billers });
+    res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), billers });
   } catch {
     res.status(502).json({ error: "Monnify biller catalogue is temporarily unavailable." });
   }
@@ -81,7 +81,7 @@ router.get("/bill-payments/products", async (req, res) => {
   try {
     const products = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + query.toString());
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({ provider: "monnify_sandbox", products });
+    res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), products });
   } catch {
     res.status(502).json({ error: "Monnify products are temporarily unavailable." });
   }
@@ -93,13 +93,59 @@ router.post("/bill-payments/validate-customer", async (req, res) => {
   try {
     const validation = await monnifyBillsPost<unknown>("/v1/vas/bills-payment/validate-customer", parsed.data);
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({ provider: "monnify_sandbox", validation });
+    res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), validation });
   } catch {
     res.status(502).json({ error: "Customer validation is temporarily unavailable. Check the details and try again." });
   }
 });
 
-// Deliberately no quote, debit, or vend endpoint until provider activation,
-// licensed custody/settlement arrangements, and end-to-end certification exist.
+// Requery is read-only: it can confirm an existing provider reference, never vend again.
+router.post("/bill-payments/transactions/:transactionId/requery", async (req: AuthRequest, res) => {
+  const parsed = z.string().uuid().safeParse(req.params.transactionId);
+  if (!parsed.success || !req.userId) { res.status(400).json({ error: "Invalid transaction reference." }); return; }
+  try {
+    const found = await pool.query(
+      "SELECT id,status,provider_reference FROM bill_payment_transactions WHERE id=$1 AND user_id=$2 AND provider='monnify'",
+      [parsed.data, req.userId]
+    );
+    if (!found.rowCount) { res.status(404).json({ error: "Bill payment transaction not found." }); return; }
+    const row = found.rows[0] as { id: string; status: BillPaymentState; provider_reference: string | null };
+    if (row.status === "succeeded" || row.status === "failed" || row.status === "reversed") {
+      res.json({ transactionId: row.id, status: row.status, final: true }); return;
+    }
+    if (!row.provider_reference || (row.status !== "submitted" && row.status !== "pending")) {
+      res.status(409).json({ error: "This transaction has no submitted provider reference to requery.", status: row.status }); return;
+    }
+    const providerStatus = await monnifyBillsRequery(row.provider_reference);
+    const next: BillPaymentState = providerStatus === "SUCCESS" ? "succeeded"
+      : providerStatus === "FAILED" ? "failed" : "pending";
+    const updated = await inTransaction(async client => {
+      const locked = await client.query(
+        "SELECT id,status FROM bill_payment_transactions WHERE id=$1 AND user_id=$2 FOR UPDATE",
+        [row.id, req.userId]
+      );
+      if (!locked.rowCount) throw new Error("BILL_PAYMENT_NOT_FOUND");
+      const current = locked.rows[0].status as BillPaymentState;
+      if (current !== next) {
+        assertBillPaymentTransition(current, next);
+        await client.query("UPDATE bill_payment_transactions SET status=$2,provider_response_code=$3 WHERE id=$1",
+          [row.id, next, providerStatus]);
+      }
+      await client.query(
+        "INSERT INTO bill_payment_transaction_events(transaction_id,event_type,from_status,to_status,provider_reference,metadata) VALUES($1,$2,$3,$4,$5,$6::jsonb)",
+        [row.id, "provider_requery", current, next, row.provider_reference, JSON.stringify({ providerStatus })]
+      );
+      return next;
+    });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ transactionId: row.id, status: updated, final: updated === "succeeded" || updated === "failed" });
+  } catch (error) {
+    if (error instanceof Error && error.message === "BILL_PAYMENT_INVALID_STATE_TRANSITION") {
+      res.status(409).json({ error: "Transaction status changed. Refresh and check the latest status." }); return;
+    }
+    res.status(502).json({ error: "Provider status could not be confirmed. The transaction remains pending; do not submit it again." });
+  }
+});
 
+// Deliberately no quote, debit, or vend endpoint until partner and ledger certification.
 export default router;
