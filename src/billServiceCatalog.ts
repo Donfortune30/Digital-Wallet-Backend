@@ -15,7 +15,7 @@ export function extractCatalogueItems(value: unknown, collectionKeys: string[] =
     item !== null && typeof item === "object" && !Array.isArray(item));
   if (!value || typeof value !== "object") return [];
   const object = value as Record<string, unknown>;
-  for (const key of [...collectionKeys, "content", "data", "items", "records", "result"]) {
+  for (const key of [...collectionKeys, "responseBody", "content", "data", "items", "records", "result"]) {
     const nested = object[key];
     if (Array.isArray(nested)) return extractCatalogueItems(nested, collectionKeys);
     if (nested && typeof nested === "object") {
