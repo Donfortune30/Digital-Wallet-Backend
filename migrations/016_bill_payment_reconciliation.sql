@@ -9,3 +9,6 @@ ALTER TABLE bill_payment_transactions
 CREATE INDEX IF NOT EXISTS bill_payment_reconciliation_due_idx
   ON bill_payment_transactions(reconciliation_next_attempt_at, updated_at)
   WHERE status IN ('submitted','pending') AND provider_reference IS NOT NULL;
+
+COMMENT ON COLUMN bill_payment_transactions.provider_reference IS
+  'Merchant-supplied vend reference used for Monnify status requery; never a customer identifier.';
