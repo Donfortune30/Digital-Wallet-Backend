@@ -52,7 +52,7 @@ test("readiness identifies sandbox credential fallback without exposing credenti
     MONNIFY_BILLS_PAYMENT_ACTIVATED: "true"
   });
   assert.equal(readiness.credentialsSource, "sandbox_fallback");
-  assert.match(readiness.configurationNotice, /Sandbox credentials are in use/);
+  assert.match(String(readiness.configurationNotice), /Sandbox credentials are in use/);
   assert.equal(JSON.stringify(readiness).includes("secret-value"), false);
 });
 
