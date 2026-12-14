@@ -146,6 +146,7 @@ router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) =>
     if (!category || !classifyBillService(catalogueCode(category, "category"), catalogueName(category, "category"))) {
       res.status(400).json({ error: "This category is not an enabled MARKPAY service." }); return;
     }
+    validationStage = "biller_catalogue";
     const billersPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + buildBillersQuery(parsed.data.categoryCode, 0, 100));
     const billers = extractCatalogueItems(billersPayload, ["billers"]);
     if (!billers.some(item => catalogueCode(item, "biller") === parsed.data.billerCode)) {
