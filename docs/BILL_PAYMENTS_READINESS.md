@@ -37,3 +37,7 @@ Live vending remains disabled until:
 - Enforce per-user idempotency and prevent duplicate wallet debits.
 - Do not mark pending/unknown provider responses successful; reconcile by provider reference without initiating a second vend.
 - Store immutable transaction events and issue receipts only from authoritative backend records.
+
+
+## Scheduled status reconciliation
+The backend runs a single-instance PostgreSQL-advisory-locked worker for submitted/pending bill transactions that already have a merchant vend reference. It calls Monnify requery only; it never sends a second vend request or debits a wallet. Status checks use bounded exponential backoff and append immutable transaction events. Records that exhaust retries remain pending for manual review; they are never silently marked successful.
