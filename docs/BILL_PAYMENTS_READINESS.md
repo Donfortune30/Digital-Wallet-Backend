@@ -12,14 +12,14 @@ The Monnify-maintained Node.js SDK confirms the API sequence and paths:
 - POST `/api/v1/vas/bills-payment/vend`
 - GET `/api/v1/vas/bills-payment/requery?reference=...`
 
-The current backend supports read-only catalogue discovery and customer validation. It deliberately does not expose vend or requery yet. Provider API paths and request semantics are checked against the Monnify-maintained SDK, not guessed.
+The backend supports read-only catalogue discovery, customer validation and requery of existing provider references. It does not expose a vend endpoint. Provider API paths and request semantics are checked against the Monnify-maintained SDK.
 
 ## Environment configuration
-- `MONNIFY_BILLS_ENV=SANDBOX` (default) uses `https://sandbox.monnify.com/api` and requires an `MK_TEST_` Bills Payment API key.
-- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and rejects sandbox keys.
-- Bills Payment credentials use the dedicated `MONNIFY_BILLS_API_KEY` and `MONNIFY_BILLS_SECRET_KEY` variables. The separate `MONNIFY_API_KEY` and `MONNIFY_SECRET_KEY` remain reserved for the existing account-name enquiry integration.
+- `MONNIFY_BILLS_ENV=SANDBOX` (default) uses `https://sandbox.monnify.com/api` and requires an `MK_TEST_` key.
+- In SANDBOX only, the existing `MONNIFY_API_KEY` / `MONNIFY_SECRET_KEY` account-enquiry pair may be reused for catalogue and validation testing when no Bills Payment-specific pair is configured. These are test credentials and cannot be used in LIVE mode.
+- `MONNIFY_BILLS_ENV=LIVE` uses `https://api.monnify.com/api` and requires a non-sandbox key in the dedicated `MONNIFY_BILLS_API_KEY` and `MONNIFY_BILLS_SECRET_KEY` variables. There is no fallback to account-enquiry credentials in LIVE mode.
 - Keep all credentials in Render environment variables; never commit them or place them in Android.
-- Switching the read-only API environment does not activate bill vending or move customer funds.
+- Selecting LIVE for read-only discovery does not activate bill vending or move customer funds.
 
 ## Activation and production gates
 Monnify confirmed by email that Bills Payment is enabled on the merchant account. This confirms product activation at account level, not that dedicated live Bills Payment API credentials have been configured or tested. Live authentication, catalogue and customer validation remain to be verified.
