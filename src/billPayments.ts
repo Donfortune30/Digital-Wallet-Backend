@@ -5,6 +5,9 @@ import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { monnifyBillsGet, monnifyBillsPost, monnifyBillsRequery, getMonnifyBillsEnvironment, hasMonnifyBillsCredentials } from "./monnifyBills";
 import { BillPaymentState, assertBillPaymentTransition } from "./billPaymentLifecycle";
+import { fingerprintCustomerReference } from "./billPaymentLifecycle";
+import { createHash } from "node:crypto";
+import { extractMonnifyValidationReference } from "./billPaymentIntents";
 
 export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
@@ -102,10 +105,115 @@ router.post("/bill-payments/validate-customer", async (req, res) => {
   if (!parsed.success) { res.status(400).json({ error: "Enter a valid product and customer identifier." }); return; }
   try {
     const validation = await monnifyBillsPost<unknown>("/v1/vas/bills-payment/validate-customer", parsed.data);
+    const validationReference = extractMonnifyValidationReference(validation);
+    let validationId: string | null = null;
+    if (validationReference && req.userId) {
+      const saved = await pool.query(
+        "INSERT INTO bill_payment_customer_validations(user_id,product_code,customer_reference_hash,validation_reference) VALUES($1,$2,$3,$4) RETURNING id",
+        [req.userId, parsed.data.productCode, fingerprintCustomerReference(parsed.data.customerId), validationReference]
+      );
+      validationId = saved.rows[0].id as string;
+    }
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), validation });
+    res.json({
+      provider: "monnify",
+      environment: getMonnifyBillsEnvironment(),
+      validation,
+      validationId,
+      intentAvailable: validationId !== null
+    });
   } catch {
     res.status(502).json({ error: "Customer validation is temporarily unavailable. Check the details and try again." });
+  }
+});
+
+router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) => {
+  if (!req.userId) { res.status(401).json({ error: "Sign in to prepare a bill-payment transaction." }); return; }
+  const parsed = z.object({
+    validationId: z.string().uuid(),
+    productCode: z.string().trim().min(1).max(100),
+    amountKobo: z.number().int().min(1).max(5_000_000_000),
+    idempotencyKey: z.string().uuid()
+  }).strict().safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid bill-payment transaction details." }); return; }
+
+  try {
+    const validation = await pool.query(
+      "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
+      "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2",
+      [parsed.data.validationId, req.userId]
+    );
+    if (!validation.rowCount) { res.status(404).json({ error: "Customer validation was not found. Verify the customer again." }); return; }
+    const record = validation.rows[0];
+    if (record.product_code !== parsed.data.productCode || new Date(record.expires_at).getTime() <= Date.now()) {
+      res.status(409).json({ error: "Customer validation has expired or does not match this product. Verify the customer again." }); return;
+    }
+    const requestFingerprint = createHash("sha256").update(JSON.stringify({
+      productCode: parsed.data.productCode,
+      amountKobo: parsed.data.amountKobo,
+      validationId: parsed.data.validationId,
+      customerReferenceHash: record.customer_reference_hash
+    })).digest("hex");
+
+    const result = await inTransaction(async client => {
+      const existing = await client.query(
+        "SELECT id,status,product_code,amount_kobo,request_fingerprint FROM bill_payment_transactions WHERE user_id=$1 AND idempotency_key=$2 FOR UPDATE",
+        [req.userId, parsed.data.idempotencyKey]
+      );
+      if (existing.rowCount) {
+        const prior = existing.rows[0];
+        if (prior.request_fingerprint !== requestFingerprint) throw new Error("BILL_PAYMENT_IDEMPOTENCY_CONFLICT");
+        return { id: prior.id as string, status: prior.status as string, reused: true };
+      }
+      const lockedValidation = await client.query(
+        "SELECT product_code,customer_reference_hash,validation_reference,expires_at,consumed_by_transaction_id " +
+        "FROM bill_payment_customer_validations WHERE id=$1 AND user_id=$2 FOR UPDATE",
+        [parsed.data.validationId, req.userId]
+      );
+      if (!lockedValidation.rowCount) throw new Error("BILL_PAYMENT_VALIDATION_NOT_FOUND");
+      const currentValidation = lockedValidation.rows[0];
+      if (currentValidation.consumed_by_transaction_id ||
+          currentValidation.product_code !== parsed.data.productCode ||
+          new Date(currentValidation.expires_at).getTime() <= Date.now()) {
+        throw new Error("BILL_PAYMENT_VALIDATION_UNAVAILABLE");
+      }
+      const inserted = await client.query(
+        "INSERT INTO bill_payment_transactions(user_id,idempotency_key,request_fingerprint,provider,environment,product_code,customer_reference_hash,amount_kobo,status,validation_reference) " +
+        "VALUES($1,$2,$3,'monnify',$4,$5,$6,$7,'validated',$8) RETURNING id,status",
+        [req.userId, parsed.data.idempotencyKey, requestFingerprint, getMonnifyBillsEnvironment(),
+          parsed.data.productCode, currentValidation.customer_reference_hash, parsed.data.amountKobo,
+          currentValidation.validation_reference]
+      );
+      const transaction = inserted.rows[0];
+      await client.query(
+        "UPDATE bill_payment_customer_validations SET consumed_by_transaction_id=$1 WHERE id=$2",
+        [transaction.id, parsed.data.validationId]
+      );
+      await client.query(
+        "INSERT INTO bill_payment_transaction_events(transaction_id,event_type,from_status,to_status,metadata) VALUES($1,'intent_created','created','validated',$2::jsonb)",
+        [transaction.id, JSON.stringify({ amountKobo: parsed.data.amountKobo, environment: getMonnifyBillsEnvironment() })]
+      );
+      return { id: transaction.id as string, status: transaction.status as string, reused: false };
+    });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.status(result.reused ? 200 : 201).json({
+      transactionId: result.id,
+      status: result.status,
+      idempotentReplay: result.reused,
+      processingEnabled: false,
+      message: "Transaction prepared. No wallet debit or bill purchase has been made."
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "BILL_PAYMENT_IDEMPOTENCY_CONFLICT") {
+      res.status(409).json({ error: "This request key was already used for different transaction details." }); return;
+    }
+    if (error instanceof Error && error.message === "BILL_PAYMENT_VALIDATION_UNAVAILABLE") {
+      res.status(409).json({ error: "Customer validation has already been used or has expired. Verify the customer again." }); return;
+    }
+    if (error instanceof Error && error.message === "BILL_PAYMENT_VALIDATION_NOT_FOUND") {
+      res.status(404).json({ error: "Customer validation was not found. Verify the customer again." }); return;
+    }
+    res.status(500).json({ error: "The bill-payment transaction could not be prepared." });
   }
 });
 
