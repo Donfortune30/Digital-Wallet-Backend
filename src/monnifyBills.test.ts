@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getMonnifyBillsEnvironment, monnifyBillsGet, monnifyBillsPost, parseMonnifyBillRequery } from "./monnifyBills";
+import { getMonnifyBillsEnvironment, hasMonnifyBillsCredentials, monnifyBillsGet, monnifyBillsPost, parseMonnifyBillRequery } from "./monnifyBills";
 
 test("Monnify Bills Payment defaults to sandbox and accepts only explicit environments", () => {
   assert.equal(getMonnifyBillsEnvironment({}), "SANDBOX");
@@ -8,27 +8,30 @@ test("Monnify Bills Payment defaults to sandbox and accepts only explicit enviro
   assert.throws(() => getMonnifyBillsEnvironment({ MONNIFY_BILLS_ENV: "production" }), /MONNIFY_BILLS_ENV_INVALID/);
 });
 
-test("Bills Payment requires dedicated credentials and rejects environment mismatches", async () => {
-  const oldKey = process.env.MONNIFY_BILLS_API_KEY;
-  const oldSecret = process.env.MONNIFY_BILLS_SECRET_KEY;
-  const oldEnvironment = process.env.MONNIFY_BILLS_ENV;
-  const restore = (name: string, value: string | undefined) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
-  try {
-    delete process.env.MONNIFY_BILLS_API_KEY;
-    delete process.env.MONNIFY_BILLS_SECRET_KEY;
-    delete process.env.MONNIFY_BILLS_ENV;
-    await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/biller-categories"), /MONNIFY_SANDBOX_BILLS_CREDENTIALS_NOT_CONFIGURED/);
-    process.env.MONNIFY_BILLS_API_KEY = "MK_LIVE_like-key";
-    process.env.MONNIFY_BILLS_SECRET_KEY = "configured";
-    await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/biller-categories"), /MONNIFY_SANDBOX_BILLS_CREDENTIALS_NOT_CONFIGURED/);
-    process.env.MONNIFY_BILLS_ENV = "LIVE";
-    process.env.MONNIFY_BILLS_API_KEY = "MK_TEST_not-a-live-key";
-    await assert.rejects(() => monnifyBillsGet("/v1/vas/bills-payment/biller-categories"), /MONNIFY_LIVE_BILLS_CREDENTIALS_NOT_CONFIGURED/);
-  } finally {
-    restore("MONNIFY_BILLS_API_KEY", oldKey);
-    restore("MONNIFY_BILLS_SECRET_KEY", oldSecret);
-    restore("MONNIFY_BILLS_ENV", oldEnvironment);
-  }
+test("sandbox can reuse the existing sandbox account credentials for read-only bills discovery", () => {
+  assert.equal(hasMonnifyBillsCredentials({ MONNIFY_API_KEY: "MK_TEST_existing", MONNIFY_SECRET_KEY: "sandbox-secret" }), true);
+  assert.equal(hasMonnifyBillsCredentials({ MONNIFY_API_KEY: "MK_PROD_like", MONNIFY_SECRET_KEY: "secret" }), false);
+});
+
+test("live bills payment never falls back to sandbox account-enquiry credentials", () => {
+  assert.equal(hasMonnifyBillsCredentials({
+    MONNIFY_BILLS_ENV: "LIVE",
+    MONNIFY_API_KEY: "MK_TEST_existing",
+    MONNIFY_SECRET_KEY: "sandbox-secret"
+  }), false);
+  assert.equal(hasMonnifyBillsCredentials({
+    MONNIFY_BILLS_ENV: "LIVE",
+    MONNIFY_BILLS_API_KEY: "MK_LIVE_key",
+    MONNIFY_BILLS_SECRET_KEY: "live-secret"
+  }), true);
+});
+
+test("partial dedicated credentials do not mix with account-enquiry credentials", () => {
+  assert.equal(hasMonnifyBillsCredentials({
+    MONNIFY_BILLS_API_KEY: "MK_TEST_dedicated",
+    MONNIFY_API_KEY: "MK_TEST_existing",
+    MONNIFY_SECRET_KEY: "sandbox-secret"
+  }), false);
 });
 
 test("read-only catalogue client blocks vend, requery and path traversal", async () => {
