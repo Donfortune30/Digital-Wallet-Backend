@@ -33,9 +33,10 @@ export function buildBillProductsQuery(billerCode: string, page: number, size: n
 export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
   const monnifyCredentialsPresent = hasMonnifyBillsCredentials(env);
   const environment = getMonnifyBillsEnvironment(env);
-  const hasDedicatedBillsCredentials = Boolean(env.MONNIFY_BILLS_API_KEY && env.MONNIFY_BILLS_SECRET_KEY);
-  const credentialsSource = hasDedicatedBillsCredentials ? "dedicated_bills"
-    : environment === "SANDBOX" && Boolean(env.MONNIFY_API_KEY && env.MONNIFY_SECRET_KEY) ? "sandbox_fallback" : "missing";
+  const hasStandardAccountCredentials = Boolean(env.MONNIFY_API_KEY && env.MONNIFY_SECRET_KEY);
+  const hasLegacyBillsCredentials = Boolean(env.MONNIFY_BILLS_API_KEY && env.MONNIFY_BILLS_SECRET_KEY);
+  const credentialsSource = hasStandardAccountCredentials ? "standard_account"
+    : hasLegacyBillsCredentials ? "legacy_bills_fallback" : "missing";
   const providerActivationConfirmed = env.MONNIFY_BILLS_PAYMENT_ACTIVATED === "true";
   const financialPartnerApproved = false;
   const liveVendingEnabled = false;
@@ -48,9 +49,11 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
     provider: "monnify",
     environment,
     credentialsSource,
-    configurationNotice: credentialsSource === "sandbox_fallback"
-      ? "Sandbox credentials are in use. Merchant live activation does not enable sandbox Bills Payment."
-      : credentialsSource === "missing" ? "Bills Payment credentials are not configured for the selected environment." : null,
+    configurationNotice: credentialsSource === "missing"
+      ? "Standard Monnify account credentials are not configured."
+      : environment === "LIVE" && env.MONNIFY_API_KEY?.startsWith("MK_TEST_")
+        ? "A sandbox API key cannot be used with the live Monnify endpoint."
+        : null,
     categories: BILL_PAYMENT_CATEGORIES,
     catalogueAvailable: false,
     providerCredentialsPresent: monnifyCredentialsPresent,
