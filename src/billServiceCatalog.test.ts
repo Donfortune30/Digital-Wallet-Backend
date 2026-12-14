@@ -14,6 +14,6 @@ test("classifies only the supported bill-payment service families", () => {
 test("extracts provider catalogue arrays from common envelope shapes", () => {
   const items = extractCatalogueItems({ responseBody: { data: { content: [{ categoryCode: "AIR", categoryName: "Airtime" }] } } });
   assert.equal(items.length, 1);
-  assert.equal(catalogueCode(items[0], "category"), "AIR");
-  assert.equal(catalogueName(items[0], "category"), "Airtime");
+  assert.equal(catalogueCode(items[0]!, "category"), "AIR");
+  assert.equal(catalogueName(items[0]!, "category"), "Airtime");
 });
