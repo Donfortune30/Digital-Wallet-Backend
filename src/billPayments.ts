@@ -10,8 +10,19 @@ export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
   { id: "data", title: "Mobile data", description: "Purchase data bundles for supported networks." },
   { id: "electricity", title: "Electricity", description: "Pay electricity bills and purchase tokens." },
-  { id: "tv", title: "TV subscription", description: "Renew supported cable and satellite TV plans." }
+  { id: "tv", title: "TV subscription", description: "Renew supported cable and satellite TV plans." },
+  { id: "education", title: "Education & e-pins", description: "Purchase supported examination and education PINs." }
 ] as const;
+
+export function buildBillersQuery(categoryCode: string | undefined, page: number, size: number): string {
+  const query = new URLSearchParams({ page: String(page), size: String(size) });
+  if (categoryCode) query.set("categoryCode", categoryCode);
+  return query.toString();
+}
+
+export function buildBillProductsQuery(billerCode: string, page: number, size: number): string {
+  return new URLSearchParams({ billerCode, page: String(page), size: String(size) }).toString();
+}
 
 export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
   const monnifyCredentialsPresent = hasMonnifyBillsCredentials(env);
@@ -63,10 +74,9 @@ router.get("/bill-payments/categories", async (_req, res) => {
 router.get("/bill-payments/billers", async (req, res) => {
   const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80).optional(), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
   if (!parsed.success) { res.status(400).json({ error: "Invalid biller search." }); return; }
-  const query = new URLSearchParams({ page: String(parsed.data.page), size: String(parsed.data.size) });
-  if (parsed.data.categoryCode) query.set("category_code", parsed.data.categoryCode);
+  const query = buildBillersQuery(parsed.data.categoryCode, parsed.data.page, parsed.data.size);
   try {
-    const billers = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + query.toString());
+    const billers = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/billers?" + query);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), billers });
   } catch {
@@ -77,9 +87,9 @@ router.get("/bill-payments/billers", async (req, res) => {
 router.get("/bill-payments/products", async (req, res) => {
   const parsed = z.object({ billerCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
   if (!parsed.success) { res.status(400).json({ error: "A valid biller code is required." }); return; }
-  const query = new URLSearchParams({ biller_code: parsed.data.billerCode, page: String(parsed.data.page), size: String(parsed.data.size) });
+  const query = buildBillProductsQuery(parsed.data.billerCode, parsed.data.page, parsed.data.size);
   try {
-    const products = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + query.toString());
+    const products = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + query);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ provider: "monnify", environment: getMonnifyBillsEnvironment(), products });
   } catch {
