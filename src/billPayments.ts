@@ -89,7 +89,6 @@ router.get("/bill-payments/categories", async (_req, res) => {
 router.get("/bill-payments/billers", async (req, res) => {
   const parsed = z.object({ categoryCode: z.string().trim().min(1).max(80), page: z.coerce.number().int().min(0).max(100).default(0), size: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
   if (!parsed.success) { res.status(400).json({ error: "Choose a supported bill-payment service." }); return; }
-  let validationStage = "category_catalogue";
   try {
     const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
     const categories = extractCatalogueItems(catalogue, ["categories"]);
@@ -139,6 +138,7 @@ router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) =>
     customerId: z.string().trim().min(3).max(80)
   }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Choose a valid service, provider, product and customer reference." }); return; }
+  let validationStage = "category_catalogue";
   try {
     const catalogue = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-categories?page=0&size=100");
     const categories = extractCatalogueItems(catalogue, ["categories"]);
