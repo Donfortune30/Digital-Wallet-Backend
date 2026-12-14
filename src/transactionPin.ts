@@ -50,6 +50,13 @@ router.post("/me/transaction-pin", pinRecoveryLimit, async (req: AuthRequest, re
   res.status(201).json({ success: true, isSet: true });
 });
 
+export async function verifyTransactionPinForBillPayment(
+  userId: string, pin: string
+): Promise<"valid" | "invalid" | "locked" | "not_set"> {
+  if (!isValidTransactionPin(pin)) return "invalid";
+  return verifyAndUpdatePin(userId, pin);
+}
+
 async function verifyAndUpdatePin(userId: string, pin: string): Promise<"valid" | "invalid" | "locked" | "not_set"> {
   return inTransaction(async client => {
     const result = await client.query(

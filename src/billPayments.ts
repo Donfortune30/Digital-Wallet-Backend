@@ -9,6 +9,8 @@ import { fingerprintCustomerReference } from "./billPaymentLifecycle";
 import { createHash } from "node:crypto";
 import { extractMonnifyValidationReference } from "./billPaymentIntents";
 import { catalogueCode, catalogueName, classifyBillService, extractCatalogueItems } from "./billServiceCatalog";
+import { billAmountMatchesPricing, resolveBillProductPricing } from "./billProductPricing";
+import { verifyTransactionPinForBillPayment } from "./transactionPin";
 
 export const BILL_PAYMENT_CATEGORIES = [
   { id: "airtime", title: "Airtime", description: "Top up supported Nigerian mobile networks." },
@@ -174,11 +176,31 @@ router.post("/bill-payments/transactions/intent", async (req: AuthRequest, res) 
     billerCode: z.string().trim().min(1).max(80),
     productCode: z.string().trim().min(1).max(100),
     amountKobo: z.number().int().min(1).max(5_000_000_000),
+    transactionPin: z.string().regex(/^\d{4}$/),
     idempotencyKey: z.string().uuid()
   }).strict().safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid bill-payment transaction details." }); return; }
+  if (!parsed.success) { res.status(400).json({ error: "Invalid bill-payment transaction details. Enter your four-digit transaction PIN." }); return; }
 
   try {
+    const productsPayload = await monnifyBillsGet<unknown>("/v1/vas/bills-payment/biller-products?" + buildBillProductsQuery(parsed.data.billerCode, 0, 100));
+    const products = extractCatalogueItems(productsPayload, ["products"]);
+    const selectedProduct = products.find(item => catalogueCode(item, "product") === parsed.data.productCode);
+    if (!selectedProduct) { res.status(400).json({ error: "The selected product is no longer available. Choose it again." }); return; }
+    const pricing = resolveBillProductPricing(selectedProduct);
+    if (!billAmountMatchesPricing(parsed.data.amountKobo, pricing)) {
+      res.status(422).json({ error: pricing.kind === "fixed"
+        ? "The amount does not match the provider's fixed product price. Refresh the product and try again."
+        : pricing.kind === "variable"
+          ? "Enter an amount within the provider's permitted range."
+          : "This product does not provide verified pricing limits. Transaction preparation is unavailable." });
+      return;
+    }
+    const pinResult = await verifyTransactionPinForBillPayment(req.userId, parsed.data.transactionPin);
+    if (pinResult !== "valid") {
+      if (pinResult === "not_set") { res.status(409).json({ error: "Set your four-digit transaction PIN before preparing a purchase." }); return; }
+      if (pinResult === "locked") { res.status(423).json({ error: "Transaction PIN is temporarily locked. Try again in 15 minutes." }); return; }
+      res.status(401).json({ error: "Incorrect transaction PIN." }); return;
+    }
     const result = await inTransaction(async client => {
       // Serialize retries with the same user-scoped idempotency key, including first-use races.
       await client.query(
