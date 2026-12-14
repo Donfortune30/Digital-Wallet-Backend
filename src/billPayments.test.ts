@@ -43,3 +43,26 @@ test("dedicated bills credentials take precedence and missing credentials remain
   assert.equal(readiness.providerActivationConfirmed, true);
   assert.equal(JSON.stringify(readiness).includes("test-secret"), false);
 });
+
+
+test("readiness identifies sandbox credential fallback without exposing credentials", () => {
+  const readiness = billPaymentReadiness({
+    MONNIFY_API_KEY: "MK_TEST_example",
+    MONNIFY_SECRET_KEY: "secret-value",
+    MONNIFY_BILLS_PAYMENT_ACTIVATED: "true"
+  });
+  assert.equal(readiness.credentialsSource, "sandbox_fallback");
+  assert.match(readiness.configurationNotice, /Sandbox credentials are in use/);
+  assert.equal(JSON.stringify(readiness).includes("secret-value"), false);
+});
+
+test("readiness prefers dedicated Bills Payment credentials", () => {
+  const readiness = billPaymentReadiness({
+    MONNIFY_BILLS_ENV: "LIVE",
+    MONNIFY_BILLS_API_KEY: "live-key-placeholder",
+    MONNIFY_BILLS_SECRET_KEY: "live-secret-placeholder",
+    MONNIFY_BILLS_PAYMENT_ACTIVATED: "true"
+  });
+  assert.equal(readiness.credentialsSource, "dedicated_bills");
+  assert.equal(readiness.configurationNotice, null);
+});
