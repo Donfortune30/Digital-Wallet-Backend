@@ -9,7 +9,7 @@ type MonnifyBillsEnvironment = "SANDBOX" | "LIVE";
 type MonnifyConfig = { apiKey: string; secret: string; apiBase: string; environment: MonnifyBillsEnvironment };
 
 let cachedToken: { value: string; expiresAt: number; environment: MonnifyBillsEnvironment } | null = null;
-let tokenPromise: Promise<string> | null = null;
+let tokenPromise: { environment: MonnifyBillsEnvironment; promise: Promise<string> } | null = null;
 
 export function getMonnifyBillsEnvironment(env: NodeJS.ProcessEnv = process.env): MonnifyBillsEnvironment {
   const value = (env.MONNIFY_BILLS_ENV ?? "SANDBOX").trim().toUpperCase();
@@ -19,13 +19,15 @@ export function getMonnifyBillsEnvironment(env: NodeJS.ProcessEnv = process.env)
 
 function config(): MonnifyConfig {
   const environment = getMonnifyBillsEnvironment();
-  const apiKey = process.env.MONNIFY_API_KEY ?? "";
-  const secret = process.env.MONNIFY_SECRET_KEY ?? "";
+  // Bills Payment has its own product credentials. Do not reuse the separate
+  // account-name-enquiry/disbursement credentials from MONNIFY_API_KEY.
+  const apiKey = process.env.MONNIFY_BILLS_API_KEY ?? "";
+  const secret = process.env.MONNIFY_BILLS_SECRET_KEY ?? "";
   const invalidKey = environment === "LIVE" ? apiKey.startsWith("MK_TEST_") : !apiKey.startsWith("MK_TEST_");
   if (invalidKey || !secret) {
     throw new Error(environment === "LIVE"
-      ? "MONNIFY_LIVE_CREDENTIALS_NOT_CONFIGURED"
-      : "MONNIFY_SANDBOX_CREDENTIALS_NOT_CONFIGURED");
+      ? "MONNIFY_LIVE_BILLS_CREDENTIALS_NOT_CONFIGURED"
+      : "MONNIFY_SANDBOX_BILLS_CREDENTIALS_NOT_CONFIGURED");
   }
   return {
     apiKey,
@@ -40,8 +42,8 @@ async function accessToken(): Promise<string> {
   if (cachedToken && cachedToken.environment === settings.environment && Date.now() < cachedToken.expiresAt) {
     return cachedToken.value;
   }
-  if (tokenPromise) return tokenPromise;
-  tokenPromise = (async () => {
+  if (tokenPromise?.environment === settings.environment) return tokenPromise.promise;
+  const promise = (async () => {
     const basic = Buffer.from(settings.apiKey + ":" + settings.secret, "utf8").toString("base64");
     const response = await fetch(settings.apiBase + "/v1/auth/login", {
       method: "POST",
@@ -62,8 +64,9 @@ async function accessToken(): Promise<string> {
     };
     return access;
   })();
-  try { return await tokenPromise; }
-  finally { tokenPromise = null; }
+  tokenPromise = { environment: settings.environment, promise };
+  try { return await promise; }
+  finally { if (tokenPromise?.promise === promise) tokenPromise = null; }
 }
 
 export async function monnifyBillsGet<T>(path: string): Promise<T> {
