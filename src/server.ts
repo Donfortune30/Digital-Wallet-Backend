@@ -21,6 +21,7 @@ import transactionPinRouter from "./transactionPin";
 import sessionsRouter from "./sessions";
 import notificationsRouter from "./notifications";
 import billPaymentsRouter from "./billPayments";
+import { startBillPaymentReconciliation } from "./billPaymentReconciliation";
 import publicSupportRouter from "./publicSupport";
 
 const app = express();
@@ -169,5 +170,6 @@ const port = Number(process.env.PORT ?? 10000);
 if (require.main === module) {
   app.listen(port, "0.0.0.0", () => console.log(`Digital Wallet API listening on ${port}`));
   startDepositReconciliation();
+  startBillPaymentReconciliation();
 }
 export { app };
