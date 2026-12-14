@@ -100,7 +100,7 @@ router.get("/bill-payments/products", async (req, res) => {
   }
 });
 
-router.post("/bill-payments/validate-customer", async (req, res) => {
+router.post("/bill-payments/validate-customer", async (req: AuthRequest, res) => {
   const parsed = z.object({ productCode: z.string().trim().min(1).max(100), customerId: z.string().trim().min(3).max(80) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter a valid product and customer identifier." }); return; }
   try {
