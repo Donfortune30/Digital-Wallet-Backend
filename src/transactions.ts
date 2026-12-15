@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export interface PaymentTransactionRow {
   reference: string;
   amount_kobo: string | number;
@@ -31,4 +33,14 @@ export function serializePaymentTransaction(row: PaymentTransactionRow): Payment
     status: normalizedStatus,
     createdAt
   };
+}
+
+
+export const paymentTransactionHistoryQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).max(10_000).default(0)
+});
+
+export function parsePaymentTransactionHistoryQuery(query: unknown) {
+  return paymentTransactionHistoryQuerySchema.safeParse(query);
 }

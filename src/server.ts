@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { pool } from "./db";
 import { AuthRequest, requireAuth, createCustomerSession } from "./auth";
 import { initializePaystack, validWebhookSignature, verifyPaystack } from "./paystack";
-import { serializePaymentTransaction } from "./transactions";
+import { serializePaymentTransaction, parsePaymentTransactionHistoryQuery } from "./transactions";
 import { startDepositReconciliation } from "./depositReconciliation";
 import { creditVerifiedPayment } from "./depositCredits";
 import adminRouter from "./admin";
@@ -102,13 +102,25 @@ app.get("/v1/wallet", requireAuth, async (req: AuthRequest, res) => {
 });
 
 app.get("/v1/transactions", requireAuth, async (req: AuthRequest, res) => {
-  const parsed = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
-  if (!parsed.success) { res.status(400).json({ error: "Transaction limit must be between 1 and 100." }); return; }
+  const parsed = parsePaymentTransactionHistoryQuery(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Transaction history pagination is invalid. Limit must be 1–100 and offset 0–10000." });
+    return;
+  }
   const result = await pool.query(
-    "SELECT reference,amount_kobo,currency,status,created_at FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2",
-    [req.userId, parsed.data.limit]
+    "SELECT reference,amount_kobo,currency,status,created_at FROM payments WHERE user_id=$1 ORDER BY created_at DESC,reference DESC LIMIT $2 OFFSET $3",
+    [req.userId, parsed.data.limit, parsed.data.offset]
   );
-  res.json({ transactions: result.rows.map(serializePaymentTransaction) });
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json({
+    transactions: result.rows.map(serializePaymentTransaction),
+    pagination: {
+      limit: parsed.data.limit,
+      offset: parsed.data.offset,
+      returned: result.rowCount ?? result.rows.length,
+      hasMore: result.rows.length === parsed.data.limit
+    }
+  });
 });
 
 app.post("/v1/payments/paystack/initialize", requireAuth, async (req: AuthRequest, res) => {
