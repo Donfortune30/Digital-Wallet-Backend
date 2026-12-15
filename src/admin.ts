@@ -64,8 +64,67 @@ router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
 router.use(requireAuth, adminOnly);
 
 router.get("/me", async (req: AuthRequest, res) => {
-  const result = await pool.query("SELECT id,full_name,email,role FROM users WHERE id=$1", [req.userId]);
+  const result = await pool.query("SELECT id,full_name,email,phone,avatar_url,role FROM users WHERE id=$1", [req.userId]);
   res.json({ admin: result.rows[0] });
+});
+
+router.patch("/me/profile", async (req: AuthRequest, res) => {
+  const parsed = z.object({
+    full_name: z.string().trim().min(2).max(100),
+    phone: z.string().trim().regex(/^0[789][01]\d{8}$/)
+  }).strict().safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Enter a valid full name and Nigerian phone number." }); return; }
+  try {
+    const outcome = await inTransaction(async client => {
+      const actor = await client.query("SELECT role,account_status FROM users WHERE id=$1 FOR UPDATE", [req.userId]);
+      if (!actor.rowCount || actor.rows[0].account_status !== "active" || !["admin", "super_admin"].includes(actor.rows[0].role)) return { kind: "forbidden" as const };
+      const updated = await client.query(
+        "UPDATE users SET full_name=$1,phone=$2 WHERE id=$3 RETURNING id,full_name,email,phone,avatar_url,role",
+        [parsed.data.full_name, parsed.data.phone, req.userId]
+      );
+      await client.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,'admin_profile_updated',$1,'Administrator updated own profile',$2)",
+        [req.userId, JSON.stringify({ fields: ["full_name", "phone"] })]
+      );
+      return { kind: "updated" as const, admin: updated.rows[0] };
+    });
+    if (outcome.kind === "forbidden") { res.status(403).json({ error: "Active administrator access is required." }); return; }
+    res.json({ success: true, admin: outcome.admin });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") { res.status(409).json({ error: "That phone number is already registered." }); return; }
+    res.status(503).json({ error: "Administrator profile could not be updated. Please try again." });
+  }
+});
+
+router.patch("/me/password", async (req: AuthRequest, res) => {
+  const parsed = z.object({
+    currentPassword: z.string().min(1).max(72),
+    newPassword: z.string().min(10).max(72)
+  }).strict().safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Enter your current password and a new password of at least 10 characters." }); return; }
+  try {
+    const current = await pool.query("SELECT password_hash,role,account_status FROM users WHERE id=$1", [req.userId]);
+    const user = current.rows[0];
+    if (!user || user.account_status !== "active" || !["admin", "super_admin"].includes(user.role)) { res.status(403).json({ error: "Active administrator access is required." }); return; }
+    if (!(await bcrypt.compare(parsed.data.currentPassword, user.password_hash))) { res.status(400).json({ error: "Current password is incorrect." }); return; }
+    if (await bcrypt.compare(parsed.data.newPassword, user.password_hash)) { res.status(400).json({ error: "Choose a new password different from your current password." }); return; }
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    const updated = await inTransaction(async client => {
+      const locked = await client.query("SELECT password_hash,role,account_status FROM users WHERE id=$1 FOR UPDATE", [req.userId]);
+      if (!locked.rowCount || locked.rows[0].password_hash !== user.password_hash || locked.rows[0].account_status !== "active" || !["admin", "super_admin"].includes(locked.rows[0].role)) return false;
+      await client.query("UPDATE users SET password_hash=$1,session_version=COALESCE(session_version,0)+1 WHERE id=$2", [passwordHash, req.userId]);
+      await client.query("UPDATE customer_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL", [req.userId]);
+      await client.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,'admin_password_changed',$1,'Administrator changed own password',$2)",
+        [req.userId, JSON.stringify({ sessionsRevoked: true })]
+      );
+      return true;
+    });
+    if (!updated) { res.status(409).json({ error: "Your account changed during this request. Sign in again and retry." }); return; }
+    res.json({ success: true, requiresReauthentication: true });
+  } catch {
+    res.status(503).json({ error: "Administrator password could not be changed. Please try again." });
+  }
 });
 
 router.get("/overview", async (_req, res) => {
