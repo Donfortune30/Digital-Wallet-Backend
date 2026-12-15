@@ -55,7 +55,7 @@ summary{cursor:pointer;color:#ffb45f;font-weight:700;margin:14px 0}
 details{margin-top:18px;padding-top:14px;border-top:1px solid #263f5d}
 .view{animation:fadeIn .18s ease-out}
 @keyframes fadeIn{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:none}}
-#overview{display:block}
+#overview{display:block}#overview.hidden{display:none!important}
 #overview:before{content:"Platform overview";display:block;font-size:25px;font-weight:800;letter-spacing:-.045em;color:#fff;margin:4px 0 7px}
 #overview:after{content:"A live snapshot of customer accounts, verification and successful deposits.";display:block;color:var(--muted);font-size:13px;margin:14px 0 4px}
 #message{position:fixed;z-index:9999;top:18px;right:18px;max-width:min(420px,calc(100vw - 32px));margin:0;padding:14px 18px;border-radius:14px;box-shadow:0 14px 40px #0008;font-size:14px;font-weight:700;opacity:0;transform:translateY(-12px);pointer-events:none;transition:opacity .3s ease,transform .3s ease}#message.toast-visible{opacity:1;transform:translateY(0)}#message.hidden{display:none}.toast-success{color:#b9f7d8;background:#123d35;border:1px solid #2a9873}.toast-error{color:#ffd0d0;background:#4b2028;border:1px solid #a64c59}@media(max-width:700px){#message{top:12px;left:12px;right:12px;max-width:none;text-align:center}}
