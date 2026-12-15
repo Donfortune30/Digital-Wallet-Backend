@@ -76,14 +76,21 @@ router.put("/me/photo", express.raw({ type: ["image/jpeg", "image/png", "image/w
   if (!Buffer.isBuffer(req.body)) { res.status(415).json({ error: "Upload a JPEG, PNG or WebP profile photo." }); return; }
   const mimeType = detectProfilePhotoMime(req.body);
   if (!mimeType) { res.status(400).json({ error: "The image is invalid or exceeds the 2 MB upload limit." }); return; }
-  const result = await pool.query(
-    "UPDATE users SET avatar_data=$1,avatar_mime_type=$2,avatar_url=NULL,avatar_updated_at=NOW() WHERE id=$3 RETURNING avatar_updated_at",
-    [req.body, mimeType, req.userId]
-  );
-  if (!result.rowCount) { res.status(404).json({ error: "Administrator profile not found." }); return; }
-  await audit(req.userId!, "admin_profile_photo_updated", req.userId!, "Administrator updated profile photo", { mimeType, bytes: req.body.length });
+  const result = await inTransaction(async client => {
+    const updated = await client.query(
+      "UPDATE users SET avatar_data=$1,avatar_mime_type=$2,avatar_url=NULL,avatar_updated_at=NOW() WHERE id=$3 RETURNING avatar_updated_at",
+      [req.body, mimeType, req.userId]
+    );
+    if (!updated.rowCount) return null;
+    await client.query(
+      "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,'admin_profile_photo_updated',$1,'Administrator updated profile photo',$2)",
+      [req.userId, JSON.stringify({ mimeType, bytes: req.body.length })]
+    );
+    return updated.rows[0].avatar_updated_at;
+  });
+  if (!result) { res.status(404).json({ error: "Administrator profile not found." }); return; }
   res.setHeader("Cache-Control", "private, no-store");
-  res.json({ success: true, updatedAt: result.rows[0].avatar_updated_at });
+  res.json({ success: true, updatedAt: result });
 });
 
 router.get("/me/photo", async (req: AuthRequest, res) => {
