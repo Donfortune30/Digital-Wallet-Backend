@@ -71,7 +71,7 @@ router.get("/me", async (req: AuthRequest, res) => {
 router.patch("/me/profile", async (req: AuthRequest, res) => {
   const parsed = z.object({
     full_name: z.string().trim().min(2).max(100),
-    phone: z.string().trim().regex(/^0[789][01]\\d{8}$/)
+    phone: z.string().trim().regex(/^0[789][01]\d{8}$/)
   }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter a valid full name and Nigerian phone number." }); return; }
   try {
