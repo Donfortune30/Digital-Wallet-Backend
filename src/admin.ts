@@ -64,6 +64,17 @@ router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
   } catch { res.status(500).json({ error: "Super Admin setup could not be completed." }); }
 });
 
+const superAdminOnly = (req: AuthRequest, res: Response, next: NextFunction): void => {
+  void pool.query("SELECT role,account_status FROM users WHERE id=$1", [req.userId])
+    .then(result => {
+      const user = result.rows[0];
+      if (!user || user.account_status !== "active" || user.role !== "super_admin") {
+        res.status(403).json({ error: "Super Admin access is required to view administrator audit records." }); return;
+      }
+      next();
+    }).catch(() => res.status(503).json({ error: "Audit access is temporarily unavailable." }));
+};
+
 router.use(requireAuth, adminOnly);
 
 router.get("/me", async (req: AuthRequest, res) => {
@@ -471,7 +482,7 @@ router.delete("/faqs/:id", async (req: AuthRequest, res) => {
   res.sendStatus(204);
 });
 
-router.get("/audit", async (_req, res) => {
+router.get("/audit", superAdminOnly, async (_req, res) => {
   const result = await pool.query(
     "SELECT a.action,a.reason,a.metadata,a.created_at,u.full_name AS administrator,t.email AS target_email FROM admin_audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id LEFT JOIN users t ON t.id=a.target_user_id ORDER BY a.created_at DESC LIMIT 200"
   );
