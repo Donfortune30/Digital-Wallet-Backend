@@ -75,7 +75,7 @@ async function accessToken(): Promise<string> {
 
 function classifyProviderFailureMessage(value: unknown): string {
   if (typeof value !== "string") return "UNCLASSIFIED_PROVIDER_MESSAGE";
-  const message = value.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\\s+/g, " ").trim();
+  const message = value.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
   if (/invalid (product|biller|category) code|product code (is )?invalid/.test(message)) return "INVALID_CATALOGUE_CODE";
   if (/invalid customer|customer (was )?not found|customer id (is )?invalid|no customer record/.test(message)) return "CUSTOMER_REFERENCE_REJECTED";
   if (/service (is )?(unavailable|inactive|disabled)|not enabled for (this )?account|not activated/.test(message)) return "BILLS_SERVICE_NOT_ACTIVE";
