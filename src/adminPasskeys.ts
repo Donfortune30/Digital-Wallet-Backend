@@ -14,6 +14,7 @@ const router = Router();
 const rpID = process.env.ADMIN_WEBAUTHN_RP_ID?.trim() || "digital-wallet-admin.onrender.com";
 const expectedOrigin = process.env.ADMIN_WEBAUTHN_ORIGIN?.trim() || "https://digital-wallet-admin.onrender.com";
 const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 8, standardHeaders: true, legacyHeaders: false });
+const passkeyRemovalLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
 
 function adminAuth(req: AuthRequest, res: Response, next: NextFunction): void {
   void pool.query("SELECT role,account_status FROM users WHERE id=$1", [req.userId])
@@ -135,7 +136,7 @@ router.get("/credentials", requireAuth, adminAuth, async (req: AuthRequest, res)
   res.json({ credentials: result.rows });
 });
 
-router.delete("/credentials/:id", requireAuth, adminAuth, async (req: AuthRequest, res) => {
+router.delete("/credentials/:id", requireAuth, adminAuth, passkeyRemovalLimiter, async (req: AuthRequest, res) => {
   const parsed = zUuid(req.params.id);
   if (!parsed) { res.status(404).json({ error: "Passkey not found." }); return; }
   const password = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
@@ -222,10 +223,11 @@ router.post("/authentication/verify", loginLimiter, async (req, res) => {
     });
     if (!verification.verified) { res.status(401).json({ error: "Passkey sign-in failed. Use your password instead." }); return; }
     await inTransaction(async client => {
-      await client.query(
-        "UPDATE admin_passkeys SET counter=$1,last_used_at=NOW() WHERE id=$2",
-        [verification.authenticationInfo.newCounter, passkey.id]
+      const counterUpdate = await client.query(
+        "UPDATE admin_passkeys SET counter=$1,last_used_at=NOW() WHERE id=$2 AND counter=$3 RETURNING id",
+        [verification.authenticationInfo.newCounter, passkey.id, Number(passkey.counter)]
       );
+      if (!counterUpdate.rowCount) throw new Error("Passkey counter changed during authentication.");
       await client.query(
         "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,'admin_passkey_login',$1,'Administrator signed in with a passkey',$2)",
         [userId, JSON.stringify({ credentialRecordId: passkey.id })]
