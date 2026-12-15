@@ -73,6 +73,18 @@ async function accessToken(): Promise<string> {
   finally { if (tokenPromise?.promise === promise) tokenPromise = null; }
 }
 
+function classifyProviderFailureMessage(value: unknown): string {
+  if (typeof value !== "string") return "UNCLASSIFIED_PROVIDER_MESSAGE";
+  const message = value.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/invalid (product|biller|category) code|product code (is )?invalid/.test(message)) return "INVALID_CATALOGUE_CODE";
+  if (/invalid customer|customer (was )?not found|customer id (is )?invalid|no customer record/.test(message)) return "CUSTOMER_REFERENCE_REJECTED";
+  if (/service (is )?(unavailable|inactive|disabled)|not enabled for (this )?account|not activated/.test(message)) return "BILLS_SERVICE_NOT_ACTIVE";
+  if (/not authorized|unauthorized|permission denied|access denied/.test(message)) return "BILLS_ACCESS_NOT_AUTHORIZED";
+  if (/unexpected error|internal server error|something went wrong|system error/.test(message)) return "PROVIDER_INTERNAL_ERROR";
+  if (/validation (failed|error)|unable to validate/.test(message)) return "PROVIDER_VALIDATION_REJECTED";
+  return "UNCLASSIFIED_PROVIDER_MESSAGE";
+}
+
 async function authenticatedRequest<T>(path: string, method: "GET" | "POST", payload?: unknown): Promise<T> {
   const settings = config();
   const bearer = await accessToken();
@@ -88,7 +100,10 @@ async function authenticatedRequest<T>(path: string, method: "GET" | "POST", pay
   if (!response.ok || body.requestSuccessful !== true || body.responseCode !== "0" || body.responseBody === undefined) {
     const safeCode = typeof body.responseCode === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.responseCode)
       ? body.responseCode : "NO_CODE";
-    throw new Error(`MONNIFY_BILLS_PROVIDER_REJECTED_${response.status}_${safeCode}`);
+    // Never log the provider's free-form message: it may echo customer data.
+    // Map only known generic phrases to a fixed, non-PII diagnostic category.
+    const safeFailure = classifyProviderFailureMessage(body.responseMessage);
+    throw new Error(`MONNIFY_BILLS_PROVIDER_REJECTED_${response.status}_${safeCode}_${safeFailure}`);
   }
   return body.responseBody;
 }
