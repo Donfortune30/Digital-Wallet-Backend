@@ -66,8 +66,10 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "digital-wallet-api" }));
 app.use("/v1/admin/email-verification", adminVerificationRouter);
-app.use("/v1/admin", adminRouter);
+// Mount passkey routes before the admin router's global auth guard so passwordless
+// sign-in endpoints remain reachable; enrollment routes enforce admin auth themselves.
 app.use("/v1/admin/passkeys", adminPasskeysRouter);
+app.use("/v1/admin", adminRouter);
 app.use("/v1/support", publicSupportRouter);
 
 const registerSchema = z.object({
