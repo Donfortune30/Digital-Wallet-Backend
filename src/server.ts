@@ -33,6 +33,15 @@ const origins = (process.env.CORS_ORIGINS ?? "").split(",").map(v => v.trim()).f
 app.use(cors({ origin: origins.length ? origins : false }));
 app.use("/v1", rateLimit({ windowMs: 60_000, limit: 100, standardHeaders: true, legacyHeaders: false }));
 
+// Wallet, identity, session, KYC, and admin API responses must never be cached by
+// browsers, Android HTTP caches, reverse proxies, or shared intermediary caches.
+app.use("/v1", (_req, res, next) => {
+  res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  next();
+});
+
 // Keep Paystack's raw bytes intact for signature verification.
 app.post("/v1/webhooks/paystack", express.raw({ type: "application/json", limit: "256kb" }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !validWebhookSignature(req.body, req.header("paystack-signature") ?? req.header("x-paystack-signature"))) {
