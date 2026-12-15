@@ -13,6 +13,7 @@ import { serializePaymentTransaction, parsePaymentTransactionHistoryQuery } from
 import { startDepositReconciliation } from "./depositReconciliation";
 import { creditVerifiedPayment } from "./depositCredits";
 import adminRouter from "./admin";
+import adminPasskeysRouter from "./adminPasskeys";
 import adminVerificationRouter from "./adminVerification";
 import customerRouter from "./customer";
 import bankAccountsRouter from "./bankAccounts";
@@ -65,6 +66,9 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "digital-wallet-api" }));
 app.use("/v1/admin/email-verification", adminVerificationRouter);
+// Mount passkey routes before the admin router's global auth guard so passwordless
+// sign-in endpoints remain reachable; enrollment routes enforce admin auth themselves.
+app.use("/v1/admin/passkeys", adminPasskeysRouter);
 app.use("/v1/admin", adminRouter);
 app.use("/v1/support", publicSupportRouter);
 

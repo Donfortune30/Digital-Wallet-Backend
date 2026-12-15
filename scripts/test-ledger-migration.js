@@ -26,7 +26,9 @@ async function main() {
     for (const file of ["005_deposit_reconciliation.sql", "006_customer_profile_photo.sql", "007_secure_kyc_documents.sql",
       "008_customer_beneficiaries.sql", "009_customer_session_version.sql", "010_customer_transaction_pin.sql",
       "011_customer_device_sessions.sql", "012_customer_notifications.sql", "013_transaction_pin_length.sql",
-      "014_customer_notification_delete.sql", "015_bill_payment_lifecycle.sql"]) await apply(file);
+      "014_customer_notification_delete.sql", "015_bill_payment_lifecycle.sql", "016_bill_payment_reconciliation.sql",
+      "017_bill_payment_customer_validation.sql", "018_bill_payment_service_scope.sql",
+      "019_optional_bill_validation_reference.sql", "020_admin_webauthn_passkeys.sql"]) await apply(file);
 
     const notificationTable = await pool.query("SELECT to_regclass('public.customer_notifications') AS table_name");
     assert.ok(notificationTable.rows[0].table_name, "customer notification table must exist");
@@ -50,6 +52,9 @@ async function main() {
     assert.equal(kycColumns.rowCount, 5, "encrypted KYC document storage columns must exist");
     const photoColumns = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='users' AND column_name IN ('avatar_data','avatar_mime_type','avatar_updated_at')");
     assert.equal(photoColumns.rowCount, 3, "profile photo storage columns must exist");
+    const passkeyTables = await pool.query("SELECT to_regclass('public.admin_passkeys') AS credentials, to_regclass('public.admin_webauthn_challenges') AS challenges");
+    assert.ok(passkeyTables.rows[0].credentials, "administrator passkey credential storage must exist");
+    assert.ok(passkeyTables.rows[0].challenges, "single-use WebAuthn challenge storage must exist");
 
     const preserved = await pool.query("SELECT balance_kobo FROM wallets WHERE user_id=$1", [existingUserId]);
     assert.equal(Number(preserved.rows[0].balance_kobo), 987654, "migration must preserve existing wallet balance");
@@ -124,7 +129,7 @@ async function main() {
       /immutable/i
     );
 
-    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session, PIN, notification and bill-payment lifecycle migrations passed; wallet balances preserved.");
+    console.log("Ledger, reconciliation, profile-photo, KYC, beneficiary, session, PIN, notification, bill-payment and administrator passkey migrations passed; wallet balances preserved.");
   } finally {
     await pool.end();
   }
