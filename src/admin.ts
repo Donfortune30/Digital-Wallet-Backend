@@ -207,7 +207,7 @@ router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
       );
       if (actor.rows[0]?.role !== "super_admin") return { kind: "forbidden" as const };
       const target = await client.query(
-        "SELECT id,role FROM users WHERE id=$1 FOR UPDATE",
+        "SELECT id,role,account_status FROM users WHERE id=$1 FOR UPDATE",
         [customerId.data]
       );
       if (!target.rowCount || target.rows[0].role !== "customer") return { kind: "not_found" as const };
