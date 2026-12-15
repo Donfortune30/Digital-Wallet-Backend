@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BILL_PAYMENT_CATEGORIES, billPaymentReadiness, buildBillersQuery, buildBillProductsQuery } from "./billPayments";
+import { BILL_PAYMENT_CATEGORIES, billPaymentReadiness, buildBillersQuery, buildBillProductsQuery, serializeBillPaymentEvent } from "./billPayments";
 
 test("bill payment catalogue includes airtime, data, electricity, TV and education e-pins", () => {
   assert.deepEqual(BILL_PAYMENT_CATEGORIES.map(item => item.id), ["airtime", "data", "electricity", "tv", "education"]);
@@ -65,4 +65,35 @@ test("readiness reports legacy Bills credentials only as a fallback", () => {
   });
   assert.equal(readiness.credentialsSource, "legacy_bills_fallback");
   assert.equal(readiness.configurationNotice, null);
+});
+
+
+test("bill payment event serialization exposes only safe timeline fields", () => {
+  const event = serializeBillPaymentEvent({
+    event_type: "provider_requery",
+    from_status: "pending",
+    to_status: "succeeded",
+    created_at: new Date("2026-12-15T10:00:00.000Z"),
+    provider_reference: "must-not-leak",
+    metadata: { customerReference: "must-not-leak", providerMessage: "must-not-leak" }
+  } as never);
+  assert.deepEqual(event, {
+    eventType: "provider_requery",
+    fromStatus: "pending",
+    toStatus: "succeeded",
+    createdAt: "2026-12-15T10:00:00.000Z"
+  });
+  assert.equal(JSON.stringify(event).includes("must-not-leak"), false);
+});
+
+test("unknown bill payment event types are normalized", () => {
+  const event = serializeBillPaymentEvent({
+    event_type: "unexpected_internal_value",
+    from_status: "unrecognized",
+    to_status: "unrecognized",
+    created_at: "2026-12-15T10:00:00.000Z"
+  });
+  assert.equal(event.eventType, "status_updated");
+  assert.equal(event.fromStatus, null);
+  assert.equal(event.toStatus, "unknown");
 });

@@ -69,6 +69,34 @@ export function billPaymentReadiness(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+export interface BillPaymentEventRow {
+  event_type: string;
+  from_status: string | null;
+  to_status: string;
+  created_at: Date | string;
+}
+
+const SAFE_BILL_PAYMENT_EVENT_TYPES = new Set([
+  "intent_created",
+  "provider_requery",
+  "scheduled_provider_requery"
+]);
+const SAFE_BILL_PAYMENT_STATES = new Set([
+  "created", "validated", "submitted", "pending", "succeeded", "failed", "reversed"
+]);
+
+export function serializeBillPaymentEvent(row: BillPaymentEventRow) {
+  const createdAt = row.created_at instanceof Date
+    ? row.created_at.toISOString()
+    : new Date(row.created_at).toISOString();
+  return {
+    eventType: SAFE_BILL_PAYMENT_EVENT_TYPES.has(row.event_type) ? row.event_type : "status_updated",
+    fromStatus: row.from_status && SAFE_BILL_PAYMENT_STATES.has(row.from_status) ? row.from_status : null,
+    toStatus: SAFE_BILL_PAYMENT_STATES.has(row.to_status) ? row.to_status : "unknown",
+    createdAt
+  };
+}
+
 const router = Router();
 router.use(requireAuth);
 router.use("/bill-payments", rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }));
@@ -333,6 +361,29 @@ router.get("/bill-payments/transactions", async (req: AuthRequest, res) => {
     });
   } catch {
     res.status(500).json({ error: "Bill-payment history is temporarily unavailable." });
+  }
+});
+
+router.get("/bill-payments/transactions/:transactionId/events", async (req: AuthRequest, res) => {
+  const parsed = z.string().uuid().safeParse(req.params.transactionId);
+  if (!parsed.success || !req.userId) { res.status(400).json({ error: "Invalid transaction reference." }); return; }
+  try {
+    const owner = await pool.query(
+      "SELECT id FROM bill_payment_transactions WHERE id=$1 AND user_id=$2",
+      [parsed.data, req.userId]
+    );
+    if (!owner.rowCount) { res.status(404).json({ error: "Bill payment transaction not found." }); return; }
+    const result = await pool.query(
+      "SELECT e.event_type,e.from_status,e.to_status,e.created_at " +
+      "FROM bill_payment_transaction_events e " +
+      "INNER JOIN bill_payment_transactions t ON t.id=e.transaction_id " +
+      "WHERE t.id=$1 AND t.user_id=$2 ORDER BY e.created_at ASC,e.id ASC",
+      [parsed.data, req.userId]
+    );
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ events: result.rows.map(serializeBillPaymentEvent) });
+  } catch {
+    res.status(500).json({ error: "Transaction status history is temporarily unavailable." });
   }
 });
 
