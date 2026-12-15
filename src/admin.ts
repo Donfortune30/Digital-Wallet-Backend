@@ -195,15 +195,38 @@ router.patch("/customers/:id/contact", async (req: AuthRequest, res) => {
 });
 
 router.patch("/customers/:id/status", async (req: AuthRequest, res) => {
-  const parsed = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
+  const parsed = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5).max(300) }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Choose a valid status and provide a reason of at least 5 characters." }); return; }
-  const customerId = String(req.params.id ?? "");
-  if (!customerId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
-  const target = await pool.query("SELECT id,role FROM users WHERE id=$1", [customerId]);
-  if (!target.rowCount || target.rows[0].role === "super_admin" || customerId === req.userId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
-  await pool.query("UPDATE users SET account_status=$1 WHERE id=$2", [parsed.data.status, customerId]);
-  await audit(req.userId!, parsed.data.status === "suspended" ? "customer_suspended" : "customer_reactivated", customerId, parsed.data.reason);
-  res.json({ success: true, status: parsed.data.status });
+  const customerId = z.string().uuid().safeParse(req.params.id);
+  if (!customerId.success || customerId.data === req.userId) { res.status(404).json({ error: "Customer cannot be changed." }); return; }
+  try {
+    const outcome = await inTransaction(async client => {
+      const actor = await client.query(
+        "SELECT role FROM users WHERE id=$1 AND account_status='active' FOR SHARE",
+        [req.userId]
+      );
+      if (actor.rows[0]?.role !== "super_admin") return { kind: "forbidden" as const };
+      const target = await client.query(
+        "SELECT id,role FROM users WHERE id=$1 FOR UPDATE",
+        [customerId.data]
+      );
+      if (!target.rowCount || target.rows[0].role !== "customer") return { kind: "not_found" as const };
+      await client.query("UPDATE users SET account_status=$1 WHERE id=$2", [parsed.data.status, customerId.data]);
+      await client.query(
+        "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,$2,$3,$4,$5)",
+        [req.userId, parsed.data.status === "suspended" ? "customer_suspended" : "customer_reactivated",
+          customerId.data, parsed.data.reason, JSON.stringify({ previousStatus: target.rows[0].account_status ?? null, status: parsed.data.status })]
+      );
+      return { kind: "updated" as const };
+    });
+    if (outcome.kind === "forbidden") {
+      res.status(403).json({ error: "Super Admin access is required to suspend or reactivate customers." }); return;
+    }
+    if (outcome.kind === "not_found") { res.status(404).json({ error: "Customer cannot be changed." }); return; }
+    res.json({ success: true, status: parsed.data.status });
+  } catch {
+    res.status(503).json({ error: "Customer status could not be updated. Please try again." });
+  }
 });
 
 router.get("/transactions", async (req, res) => {
