@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serializePaymentTransaction } from "./transactions";
+import { serializePaymentTransaction, parsePaymentTransactionHistoryQuery } from "./transactions";
 
 test("serializes a successful deposit without exposing database identifiers", () => {
   const result = serializePaymentTransaction({
@@ -40,4 +40,27 @@ test("rejects unsafe stored amounts", () => {
     status: "success",
     created_at: new Date()
   }));
+});
+
+
+test("parses paginated transaction history with safe defaults", () => {
+  const parsed = parsePaymentTransactionHistoryQuery({});
+  assert.equal(parsed.success, true);
+  if (parsed.success) assert.deepEqual(parsed.data, { limit: 50, offset: 0 });
+});
+
+test("accepts a valid transaction history page", () => {
+  const parsed = parsePaymentTransactionHistoryQuery({ limit: "25", offset: "75" });
+  assert.equal(parsed.success, true);
+  if (parsed.success) assert.deepEqual(parsed.data, { limit: 25, offset: 75 });
+});
+
+test("rejects invalid transaction history pagination", () => {
+  for (const query of [
+    { limit: "0", offset: "0" },
+    { limit: "101", offset: "0" },
+    { limit: "10.5", offset: "0" },
+    { limit: "10", offset: "-1" },
+    { limit: "10", offset: "10001" }
+  ]) assert.equal(parsePaymentTransactionHistoryQuery(query).success, false);
 });
