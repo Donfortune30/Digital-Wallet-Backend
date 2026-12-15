@@ -1,10 +1,13 @@
-import { Router, Response, NextFunction } from "express";
+import express, { Router, Response, NextFunction } from "express";
+import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { pool, inTransaction } from "./db";
 import { AuthRequest, requireAuth } from "./auth";
 import { decryptKycDocument } from "./kycDocuments";
+import { detectProfilePhotoMime } from "./profilePhoto";
+import { isValidCustomerPassword } from "./customerSecurity";
 
 const router = Router();
 const adminOnly = (req: AuthRequest, res: Response, next: NextFunction): void => {
@@ -64,8 +67,50 @@ router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
 router.use(requireAuth, adminOnly);
 
 router.get("/me", async (req: AuthRequest, res) => {
-  const result = await pool.query("SELECT id,full_name,email,phone,avatar_url,role FROM users WHERE id=$1", [req.userId]);
+  const result = await pool.query("SELECT id,full_name,email,phone,avatar_url,avatar_updated_at,role FROM users WHERE id=$1", [req.userId]);
+  res.setHeader("Cache-Control", "private, no-store");
   res.json({ admin: result.rows[0] });
+});
+
+router.put("/me/photo", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }), async (req: AuthRequest, res) => {
+  if (!Buffer.isBuffer(req.body)) { res.status(415).json({ error: "Upload a JPEG, PNG or WebP profile photo." }); return; }
+  const mimeType = detectProfilePhotoMime(req.body);
+  if (!mimeType) { res.status(400).json({ error: "The image is invalid or exceeds the 2 MB upload limit." }); return; }
+  const result = await inTransaction(async client => {
+    const updated = await client.query(
+      "UPDATE users SET avatar_data=$1,avatar_mime_type=$2,avatar_url=NULL,avatar_updated_at=NOW() WHERE id=$3 RETURNING avatar_updated_at",
+      [req.body, mimeType, req.userId]
+    );
+    if (!updated.rowCount) return null;
+    await client.query(
+      "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,'admin_profile_photo_updated',$1,'Administrator updated profile photo',$2)",
+      [req.userId, JSON.stringify({ mimeType, bytes: req.body.length })]
+    );
+    return updated.rows[0].avatar_updated_at;
+  });
+  if (!result) { res.status(404).json({ error: "Administrator profile not found." }); return; }
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json({ success: true, updatedAt: result });
+});
+
+router.get("/me/photo", async (req: AuthRequest, res) => {
+  const result = await pool.query("SELECT avatar_data,avatar_mime_type FROM users WHERE id=$1", [req.userId]);
+  if (!result.rowCount) { res.status(404).json({ error: "Administrator profile not found." }); return; }
+  if (!result.rows[0].avatar_data) { res.sendStatus(404); return; }
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.type(result.rows[0].avatar_mime_type).send(result.rows[0].avatar_data);
+});
+
+router.delete("/me/photo", async (req: AuthRequest, res) => {
+  await inTransaction(async client => {
+    await client.query("UPDATE users SET avatar_data=NULL,avatar_mime_type=NULL,avatar_updated_at=NULL,avatar_url=NULL WHERE id=$1", [req.userId]);
+    await client.query(
+      "INSERT INTO admin_audit_logs(actor_user_id,action,target_user_id,reason,metadata) VALUES($1,'admin_profile_photo_removed',$1,'Administrator removed profile photo',$2)",
+      [req.userId, JSON.stringify({ removed: true })]
+    );
+  });
+  res.json({ success: true });
 });
 
 router.patch("/me/profile", async (req: AuthRequest, res) => {
@@ -96,10 +141,11 @@ router.patch("/me/profile", async (req: AuthRequest, res) => {
   }
 });
 
-router.patch("/me/password", async (req: AuthRequest, res) => {
+const adminPasswordLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
+router.patch("/me/password", adminPasswordLimiter, async (req: AuthRequest, res) => {
   const parsed = z.object({
     currentPassword: z.string().min(1).max(72),
-    newPassword: z.string().min(10).max(72)
+    newPassword: z.string().min(10).max(72).refine(isValidCustomerPassword, "Use 10 to 72 characters, letters and numbers, within the secure password limit.")
   }).strict().safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Enter your current password and a new password of at least 10 characters." }); return; }
   try {
@@ -107,7 +153,7 @@ router.patch("/me/password", async (req: AuthRequest, res) => {
     const user = current.rows[0];
     if (!user || user.account_status !== "active" || !["admin", "super_admin"].includes(user.role)) { res.status(403).json({ error: "Active administrator access is required." }); return; }
     if (!(await bcrypt.compare(parsed.data.currentPassword, user.password_hash))) { res.status(400).json({ error: "Current password is incorrect." }); return; }
-    if (await bcrypt.compare(parsed.data.newPassword, user.password_hash)) { res.status(400).json({ error: "Choose a new password different from your current password." }); return; }
+    if (parsed.data.currentPassword === parsed.data.newPassword || await bcrypt.compare(parsed.data.newPassword, user.password_hash)) { res.status(400).json({ error: "Choose a new password different from your current password." }); return; }
     const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
     const updated = await inTransaction(async client => {
       const locked = await client.query("SELECT password_hash,role,account_status FROM users WHERE id=$1 FOR UPDATE", [req.userId]);
