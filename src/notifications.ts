@@ -8,6 +8,18 @@ const router = Router();
 router.use(requireAuth);
 const mutationLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false });
 
+function logNotificationFailure(operation: string, error: unknown): void {
+  const candidate = error as { code?: unknown; name?: unknown } | null;
+  const code = typeof candidate?.code === "string" && /^[A-Z0-9_]{1,32}$/.test(candidate.code)
+    ? candidate.code
+    : "UNCLASSIFIED";
+  const errorName = typeof candidate?.name === "string" && /^[A-Za-z0-9_]{1,40}$/.test(candidate.name)
+    ? candidate.name
+    : "Error";
+  // Never log notification content, user IDs, SQL parameters, or provider messages.
+  console.error(JSON.stringify({ event: "customer_notification_operation_failed", operation, code, errorName }));
+}
+
 router.get("/me/notifications", async (req: AuthRequest, res) => {
   const parsed = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(req.query);
   if (!parsed.success) { res.status(400).json({ error: "Notification limit must be between 1 and 100." }); return; }
@@ -21,7 +33,8 @@ router.get("/me/notifications", async (req: AuthRequest, res) => {
     ]);
     res.setHeader("Cache-Control", "private, no-store");
     res.json({ notifications: items.rows, unreadCount: unread.rows[0].count });
-  } catch {
+  } catch (error) {
+    logNotificationFailure("list", error);
     res.status(503).json({ error: "Notifications are temporarily unavailable." });
   }
 });
@@ -37,7 +50,8 @@ router.delete("/me/notifications/:id", mutationLimit, async (req: AuthRequest, r
     );
     if (!result.rowCount) { res.status(404).json({ error: "Notification not found." }); return; }
     res.json({ success: true });
-  } catch {
+  } catch (error) {
+    logNotificationFailure("delete", error);
     res.status(503).json({ error: "Notification could not be deleted." });
   }
 });
@@ -49,7 +63,8 @@ router.patch("/me/notifications/read-all", mutationLimit, async (req: AuthReques
       [req.userId]
     );
     res.json({ success: true, updatedCount: result.rowCount ?? 0 });
-  } catch {
+  } catch (error) {
+    logNotificationFailure("mark_all_read", error);
     res.status(503).json({ error: "Notifications could not be marked as read." });
   }
 });
@@ -64,7 +79,8 @@ router.patch("/me/notifications/:id/read", mutationLimit, async (req: AuthReques
     );
     if (!result.rowCount) { res.status(404).json({ error: "Notification not found." }); return; }
     res.json({ success: true, notification: result.rows[0] });
-  } catch {
+  } catch (error) {
+    logNotificationFailure("mark_read", error);
     res.status(503).json({ error: "Notification could not be updated." });
   }
 });
