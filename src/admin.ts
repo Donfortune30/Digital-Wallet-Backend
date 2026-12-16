@@ -190,9 +190,9 @@ router.patch("/me/password", adminPasswordLimiter, async (req: AuthRequest, res)
 router.get("/overview", async (_req, res) => {
   const [customers, suspended, kyc, payments] = await Promise.all([
     pool.query("SELECT COUNT(*)::int AS count FROM users WHERE role='customer'"),
-    pool.query("SELECT COUNT(*)::int AS count FROM users WHERE account_status='suspended'"),
-    pool.query("SELECT COUNT(*)::int AS count FROM kyc_submissions WHERE status='pending'"),
-    pool.query("SELECT COUNT(*)::int AS count, COALESCE(SUM(amount_kobo),0)::text AS volume FROM payments WHERE status='success'")
+    pool.query("SELECT COUNT(*)::int AS count FROM users WHERE role='customer' AND account_status='suspended'"),
+    pool.query("SELECT COUNT(*)::int AS count FROM kyc_submissions k JOIN users u ON u.id=k.user_id WHERE u.role='customer' AND k.status='pending'"),
+    pool.query("SELECT COUNT(*)::int AS count, COALESCE(SUM(p.amount_kobo),0)::text AS volume FROM payments p JOIN users u ON u.id=p.user_id WHERE u.role='customer' AND p.status='success'")
   ]);
   res.json({ customers: customers.rows[0].count, suspended: suspended.rows[0].count, pendingKyc: kyc.rows[0].count, successfulPayments: payments.rows[0].count, successfulVolumeKobo: payments.rows[0].volume });
 });
@@ -208,9 +208,9 @@ router.get("/analytics", async (req, res) => {
   if (days === null) { res.status(400).json({ error: "Choose an analytics range of 7, 30 or 90 days." }); return; }
   try {
     const [daily, summary, statuses] = await Promise.all([
-      pool.query("WITH date_series AS (SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, interval '1 day')::date AS day), customer_daily AS (SELECT created_at::date AS day, COUNT(*)::int AS customers FROM users WHERE role='customer' AND created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY created_at::date), payment_daily AS (SELECT created_at::date AS day, COUNT(*)::int AS payments, COUNT(*) FILTER (WHERE status='success')::int AS successful_payments, COALESCE(SUM(amount_kobo) FILTER (WHERE status='success'),0)::text AS successful_volume_kobo FROM payments WHERE created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY created_at::date) SELECT to_char(d.day,'YYYY-MM-DD') AS date, COALESCE(c.customers,0)::int AS new_customers, COALESCE(p.payments,0)::int AS payments, COALESCE(p.successful_payments,0)::int AS successful_payments, COALESCE(p.successful_volume_kobo,'0') AS successful_volume_kobo FROM date_series d LEFT JOIN customer_daily c ON c.day=d.day LEFT JOIN payment_daily p ON p.day=d.day ORDER BY d.day ASC", [days]),
-      pool.query("SELECT (SELECT COUNT(*)::int FROM users WHERE role='customer' AND created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day') AS new_customers, COUNT(*)::int AS payments, COUNT(*) FILTER (WHERE status='success')::int AS successful_payments, COALESCE(SUM(amount_kobo) FILTER (WHERE status='success'),0)::text AS successful_volume_kobo FROM payments WHERE created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day'", [days]),
-      pool.query("SELECT status, COUNT(*)::int AS count FROM payments WHERE created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY status ORDER BY count DESC, status ASC", [days])
+      pool.query("WITH date_series AS (SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, interval '1 day')::date AS day), customer_daily AS (SELECT created_at::date AS day, COUNT(*)::int AS customers FROM users WHERE role='customer' AND created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day' GROUP BY created_at::date), payment_daily AS (SELECT p.created_at::date AS day, COUNT(*)::int AS payments, COUNT(*) FILTER (WHERE p.status='success')::int AS successful_payments, COALESCE(SUM(p.amount_kobo) FILTER (WHERE p.status='success'),0)::text AS successful_volume_kobo FROM payments p JOIN users u ON u.id=p.user_id WHERE u.role='customer' AND p.created_at >= CURRENT_DATE - ($1::int - 1) AND p.created_at < CURRENT_DATE + interval '1 day' GROUP BY p.created_at::date) SELECT to_char(d.day,'YYYY-MM-DD') AS date, COALESCE(c.customers,0)::int AS new_customers, COALESCE(p.payments,0)::int AS payments, COALESCE(p.successful_payments,0)::int AS successful_payments, COALESCE(p.successful_volume_kobo,'0') AS successful_volume_kobo FROM date_series d LEFT JOIN customer_daily c ON c.day=d.day LEFT JOIN payment_daily p ON p.day=d.day ORDER BY d.day ASC", [days]),
+      pool.query("SELECT (SELECT COUNT(*)::int FROM users WHERE role='customer' AND created_at >= CURRENT_DATE - ($1::int - 1) AND created_at < CURRENT_DATE + interval '1 day') AS new_customers, COUNT(*)::int AS payments, COUNT(*) FILTER (WHERE p.status='success')::int AS successful_payments, COALESCE(SUM(p.amount_kobo) FILTER (WHERE p.status='success'),0)::text AS successful_volume_kobo FROM payments p JOIN users u ON u.id=p.user_id WHERE u.role='customer' AND p.created_at >= CURRENT_DATE - ($1::int - 1) AND p.created_at < CURRENT_DATE + interval '1 day'", [days]),
+      pool.query("SELECT p.status, COUNT(*)::int AS count FROM payments p JOIN users u ON u.id=p.user_id WHERE u.role='customer' AND p.created_at >= CURRENT_DATE - ($1::int - 1) AND p.created_at < CURRENT_DATE + interval '1 day' GROUP BY p.status ORDER BY count DESC, p.status ASC", [days])
     ]);
     res.json({ days, summary: summary.rows[0], daily: daily.rows, paymentStatuses: statuses.rows });
   } catch {
@@ -354,7 +354,7 @@ router.get("/transactions", async (req, res) => {
   const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
   const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit ?? "25"), 10) || 25));
   const values = [q, status];
-  const where = "($1='' OR p.reference ILIKE '%'||$1||'%' OR u.full_name ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2='' OR p.status=$2)";
+  const where = "u.role='customer' AND ($1='' OR p.reference ILIKE '%'||$1||'%' OR u.full_name ILIKE '%'||$1||'%' OR u.email ILIKE '%'||$1||'%') AND ($2='' OR p.status=$2)";
   const [count, result] = await Promise.all([
     pool.query("SELECT COUNT(*)::int AS total FROM payments p JOIN users u ON u.id=p.user_id WHERE " + where, values),
     pool.query("SELECT p.reference,p.amount_kobo,p.currency,p.status,p.created_at,u.full_name,u.email FROM payments p JOIN users u ON u.id=p.user_id WHERE " + where + " ORDER BY p.created_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
