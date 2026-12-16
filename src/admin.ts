@@ -224,7 +224,7 @@ router.get("/customers", async (req, res) => {
   const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
   const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit ?? "25"), 10) || 25));
   const values = [q, status];
-  const where = "role<>'super_admin' AND ($1='' OR full_name ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%' OR phone ILIKE '%'||$1||'%') AND ($2='' OR account_status=$2)";
+  const where = "role='customer' AND ($1='' OR full_name ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%' OR phone ILIKE '%'||$1||'%') AND ($2='' OR account_status=$2)";
   const [count, result] = await Promise.all([
     pool.query("SELECT COUNT(*)::int AS total FROM users WHERE " + where, values),
     pool.query("SELECT id,full_name,email,phone,role,account_status,created_at FROM users WHERE " + where + " ORDER BY created_at DESC LIMIT $3 OFFSET $4", [...values, limit, (page - 1) * limit])
