@@ -33,8 +33,11 @@ async function audit(actorId: string, action: string, targetId: string | null, r
   );
 }
 
+// Limit attempts against the one-time operator bootstrap secret, even for authenticated accounts.
+const adminBootstrapLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false });
+
 // One-time bootstrap: requires a logged-in account, matching configured email, and an operator-held secret.
-router.post("/bootstrap", requireAuth, async (req: AuthRequest, res) => {
+router.post("/bootstrap", adminBootstrapLimiter, requireAuth, async (req: AuthRequest, res) => {
   const configuredEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
   const bootstrapSecret = process.env.SUPER_ADMIN_BOOTSTRAP_TOKEN ?? "";
   const supplied = req.header("x-admin-bootstrap-token") ?? "";
